@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { api, ApiError } from '../api/client';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useI18n } from '../i18n/I18nContext';
 import type { Category } from '../types';
 
@@ -17,6 +18,7 @@ export function CategoriesPage({ categories }: { categories: Category[] }) {
   const [editName, setEditName] = useState('');
   const [editColor, setEditColor] = useState('#3B82F6');
   const [error, setError] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['categories'] });
@@ -183,11 +185,7 @@ export function CategoriesPage({ categories }: { categories: Category[] }) {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (window.confirm(t.categories.deleteConfirm)) {
-                            deleteMutation.mutate(cat.id);
-                          }
-                        }}
+                        onClick={() => setPendingDeleteId(cat.id)}
                         className="rounded-lg p-1.5 text-[var(--fg-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -200,6 +198,20 @@ export function CategoriesPage({ categories }: { categories: Category[] }) {
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteId)}
+        title={t.common.delete}
+        description={t.categories.deleteConfirm}
+        busy={deleteMutation.isPending}
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={() => {
+          if (pendingDeleteId) {
+            deleteMutation.mutate(pendingDeleteId);
+            setPendingDeleteId(null);
+          }
+        }}
+      />
     </div>
   );
 }

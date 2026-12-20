@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useMemo, useState, type DragEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronLeft, ChevronRight, Plus, Repeat, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Plus, Repeat } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { FilterBar } from '../components/FilterBar';
 import { TaskCard } from '../components/TaskCard';
+import { useToast } from '../components/ToastContext';
 import { WeekTimelineView } from '../components/WeekTimelineView';
 import { useI18n } from '../i18n/I18nContext';
 import type { CalendarTaskItem, Category, TaskFilterParams, TaskItemStatus } from '../types';
@@ -30,40 +31,22 @@ interface CalendarPageProps {
   onEditTask: (taskId: string) => void;
 }
 
-interface ToastState {
-  message: string;
-  onUndo?: () => void;
-}
-
 export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarPageProps) {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const { showToast } = useToast();
   const queryClient = useQueryClient();
 
   const todayIso = formatDateIso(new Date());
   const [viewMode, setViewMode] = useState<CalendarViewMode>('week');
   const [anchorIso, setAnchorIso] = useState<string>(todayIso);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
-  const [toast, setToast] = useState<ToastState | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
   const [filters, setFilters] = useState<TaskFilterParams>({
     search: '',
     status: '',
     priority: '',
     categoryId: '',
   });
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
-  const showToast = (next: ToastState) => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    setToast(next);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 5000);
-  };
 
   const invalidateCalendar = () => {
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
@@ -141,6 +124,7 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
       invalidateCalendar();
       showToast({
         message: t.calendar.rescheduledToastSingle,
+        kind: 'success',
         onUndo: () => {
           const action = wasRescheduled
             ? api.tasks.upsertOccurrence(item.taskId, seriesDate, {
@@ -151,10 +135,7 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
                 rescheduledEndAtUtc: prevEndUtc,
               })
             : api.tasks.deleteOccurrence(item.taskId, seriesDate);
-          void action.then(() => {
-            invalidateCalendar();
-            setToast(null);
-          });
+          void action.then(() => invalidateCalendar());
         },
       });
       return;
@@ -203,6 +184,7 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
     invalidateCalendar();
     showToast({
       message: t.calendar.rescheduledToastTask,
+      kind: 'success',
       onUndo: () => {
         void api.tasks
           .update(fullTask.id, {
@@ -218,10 +200,7 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
             colorHex: fullTask.colorHex,
             recurrence: fullTask.recurrence,
           })
-          .then(() => {
-            invalidateCalendar();
-            setToast(null);
-          });
+          .then(() => invalidateCalendar());
       },
     });
   };
@@ -244,13 +223,11 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
       invalidateCalendar();
       showToast({
         message: t.calendar.skippedToast,
+        kind: 'info',
         onUndo: () => {
           void api.tasks
             .deleteOccurrence(item.taskId, item.originalDate ?? item.occurrenceDate)
-            .then(() => {
-              invalidateCalendar();
-              setToast(null);
-            });
+            .then(() => invalidateCalendar());
         },
       });
     },
@@ -267,8 +244,12 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
   });
 
   const toggleSubtaskMutation = useMutation({
-    mutationFn: ({ taskId, subtaskId }: { taskId: string; subtaskId: string }) =>
-      api.subtasks.toggle(taskId, subtaskId),
+    mutationFn: ({ item, subtaskId }: { item: CalendarTaskItem; subtaskId: string }) =>
+      api.subtasks.toggle(
+        item.taskId,
+        subtaskId,
+        item.isRecurring ? item.originalDate ?? item.occurrenceDate : undefined,
+      ),
     onSuccess: invalidateCalendar,
   });
 
@@ -505,39 +486,11 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
                   timeZoneId={timeZoneId}
                   onEdit={(i) => onEditTask(i.taskId)}
                   onStatusChange={(i, status) => statusMutation.mutate({ item: i, status })}
-                  onToggleSubtask={(taskId, subtaskId) => toggleSubtaskMutation.mutate({ taskId, subtaskId })}
+                  onToggleSubtask={(it, subtaskId) => toggleSubtaskMutation.mutate({ item: it, subtaskId })}
                 />
               ))}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Floating Toast with Undo */}
-      {toast && (
-        <div
-          role="status"
-          className="fixed right-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm shadow-lg md:bottom-6"
-        >
-          <span className="text-[var(--fg)]">{toast.message}</span>
-          {toast.onUndo && (
-            <button
-              type="button"
-              onClick={toast.onUndo}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer"
-            >
-              <RotateCcw className="h-3 w-3" />
-              {t.calendar.undo}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label={t.common.close}
-            className="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--fg)] cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
         </div>
       )}
     </div>

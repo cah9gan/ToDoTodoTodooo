@@ -26,7 +26,7 @@ interface TaskCardProps {
   timeZoneId: string;
   onEdit: (item: CalendarTaskItem) => void;
   onStatusChange: (item: CalendarTaskItem, status: TaskItemStatus) => void;
-  onToggleSubtask: (taskId: string, subtaskId: string) => void;
+  onToggleSubtask: (item: CalendarTaskItem, subtaskId: string) => void;
 }
 
 export function TaskCard({
@@ -161,7 +161,7 @@ export function TaskCard({
             <button
               key={sub.id}
               type="button"
-              onClick={() => onToggleSubtask(item.taskId, sub.id)}
+              onClick={() => onToggleSubtask(item, sub.id)}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--surface)] cursor-pointer"
             >
               {sub.isCompleted ? (

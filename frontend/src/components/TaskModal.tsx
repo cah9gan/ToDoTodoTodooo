@@ -1,12 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckSquare, Plus, Square, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bell, CheckSquare, Plus, Square, Trash2, X } from 'lucide-react';
 import { api, ApiError } from '../api/client';
+import { ConfirmDialog } from './ConfirmDialog';
+import { useToast } from './ToastContext';
 import { useI18n } from '../i18n/I18nContext';
 import type {
   Category,
   DayOfWeekName,
   RecurrenceFrequency,
   RecurrenceRule,
+  Reminder,
+  ReminderChannel,
   Subtask,
   TaskItem,
   TaskItemStatus,
@@ -47,11 +51,13 @@ export function TaskModal({
   onSaved,
 }: TaskModalProps) {
   const { t } = useI18n();
+  const { showToast } = useToast();
   const isEditing = Boolean(taskId);
 
   const [loadingTask, setLoadingTask] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -74,6 +80,11 @@ export function TaskModal({
   const [draftSubtasks, setDraftSubtasks] = useState<string[]>([]);
   const [existingSubtasks, setExistingSubtasks] = useState<Subtask[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [newReminderChannel, setNewReminderChannel] = useState<ReminderChannel>('Email');
+  const [newReminderOffset, setNewReminderOffset] = useState(15);
+  const [newReminderTime, setNewReminderTime] = useState('09:00');
 
   useEffect(() => {
     if (!open) return;
@@ -108,14 +119,17 @@ export function TaskModal({
       setMaxOccurrences('');
       setDraftSubtasks([]);
       setExistingSubtasks([]);
+      setReminders([]);
+      setConfirmDeleteOpen(false);
       return;
     }
 
     setLoadingTask(true);
-    api.tasks
-      .getById(taskId)
-      .then((task: TaskItem) => {
+    setConfirmDeleteOpen(false);
+    Promise.all([api.tasks.getById(taskId), api.reminders.getByTask(taskId).catch(() => [])])
+      .then(([task, loadedReminders]: [TaskItem, Reminder[]]) => {
         setTitle(task.title);
+        setReminders(loadedReminders);
         setDescription(task.description ?? '');
         setIsAllDay(task.isAllDay);
         if (task.isAllDay || !task.startAtUtc || !task.endAtUtc) {
@@ -197,13 +211,70 @@ export function TaskModal({
     }
   };
 
+  const handleMoveSubtask = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= existingSubtasks.length || !taskId) return;
+
+    const next = [...existingSubtasks];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIdx, 0, moved);
+    const withOrder = next.map((s, idx) => ({ ...s, sortOrder: idx }));
+    setExistingSubtasks(withOrder);
+
+    try {
+      const saved = await api.subtasks.reorder(
+        taskId,
+        withOrder.map((s) => ({ subtaskId: s.id, sortOrder: s.sortOrder })),
+      );
+      setExistingSubtasks(saved);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.common.error);
+    }
+  };
+
+  const handleAddReminder = async () => {
+    if (!taskId) return;
+    try {
+      const created = await api.reminders.create(taskId, {
+        channel: newReminderChannel,
+        offsetMinutesBefore: isAllDay ? null : Math.max(0, Number(newReminderOffset) || 0),
+        localTimeOfDay: isAllDay ? `${newReminderTime}:00` : null,
+        isEnabled: true,
+      });
+      setReminders((prev) => [...prev, created]);
+      showToast({ message: t.reminders.addedToast, kind: 'success' });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.common.error);
+    }
+  };
+
+  const handleDeleteReminder = async (reminderId: string) => {
+    if (!taskId) return;
+    try {
+      await api.reminders.delete(taskId, reminderId);
+      setReminders((prev) => prev.filter((r) => r.id !== reminderId));
+      showToast({ message: t.reminders.deletedToast, kind: 'info' });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t.common.error);
+    }
+  };
+
   const handleDeleteTask = async () => {
-    if (!taskId || !window.confirm(t.task.deleteConfirm)) return;
+    if (!taskId) return;
     setSaving(true);
     try {
       await api.tasks.delete(taskId);
+      const deletedId = taskId;
+      setConfirmDeleteOpen(false);
       onSaved();
       onClose();
+      showToast({
+        message: t.task.delete,
+        kind: 'info',
+        onUndo: () => {
+          void api.tasks.restore(deletedId).then(() => onSaved());
+        },
+      });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t.common.error);
     } finally {
@@ -582,35 +653,141 @@ export function TaskModal({
                   ))}
 
                 {isEditing &&
-                  existingSubtasks.map((sub) => (
+                  existingSubtasks.map((sub, idx) => (
                     <div
                       key={sub.id}
-                      className="flex items-center justify-between rounded-lg bg-[var(--surface-muted)] px-3 py-1.5 text-xs"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-muted)] px-3 py-1.5 text-xs"
                     >
                       <button
                         type="button"
                         onClick={() => void handleToggleExistingSubtask(sub)}
-                        className="flex items-center gap-2 text-left cursor-pointer"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                       >
                         {sub.isCompleted ? (
-                          <CheckSquare className="h-4 w-4 text-[var(--success)]" />
+                          <CheckSquare className="h-4 w-4 shrink-0 text-[var(--success)]" />
                         ) : (
-                          <Square className="h-4 w-4 text-[var(--fg-muted)]" />
+                          <Square className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
                         )}
-                        <span className={sub.isCompleted ? 'text-[var(--fg-muted)] line-through' : ''}>
+                        <span className={`truncate ${sub.isCompleted ? 'text-[var(--fg-muted)] line-through' : ''}`}>
                           {sub.title}
                         </span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteExistingSubtask(sub.id)}
-                        className="text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => void handleMoveSubtask(idx, -1)}
+                          className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === existingSubtasks.length - 1}
+                          onClick={() => void handleMoveSubtask(idx, 1)}
+                          className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--surface)] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteExistingSubtask(sub.id)}
+                          className="rounded p-1 text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
               </div>
+            </div>
+
+            {/* Reminders */}
+            <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 p-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg)]">
+                <Bell className="h-3.5 w-3.5 text-[var(--accent)]" />
+                {t.reminders.title}
+              </div>
+
+              {!isEditing ? (
+                <p className="text-[11px] text-[var(--fg-muted)]">{t.reminders.saveFirst}</p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={newReminderChannel}
+                      onChange={(e) => setNewReminderChannel(e.target.value as ReminderChannel)}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="Email">{t.reminders.email}</option>
+                      <option value="WebPush">{t.reminders.webPush}</option>
+                    </select>
+
+                    {isAllDay ? (
+                      <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+                        <span>{t.reminders.atTime}</span>
+                        <input
+                          type="time"
+                          value={newReminderTime}
+                          onChange={(e) => setNewReminderTime(e.target.value)}
+                          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--fg)]"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+                        <input
+                          type="number"
+                          min={0}
+                          max={10080}
+                          value={newReminderOffset}
+                          onChange={(e) => setNewReminderOffset(Number(e.target.value))}
+                          className="w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--fg)]"
+                        />
+                        <span>{t.reminders.minutesBefore}</span>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleAddReminder()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {t.reminders.add}
+                    </button>
+                  </div>
+
+                  {reminders.length === 0 ? (
+                    <p className="text-[11px] text-[var(--fg-muted)]">{t.reminders.empty}</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {reminders.map((r) => (
+                        <div
+                          key={r.id}
+                          className="flex items-center justify-between rounded-lg bg-[var(--surface)] px-2.5 py-1.5 text-xs"
+                        >
+                          <span>
+                            <strong className="font-medium">
+                              {r.channel === 'Email' ? t.reminders.email : t.reminders.webPush}
+                            </strong>{' '}
+                            ·{' '}
+                            {r.offsetMinutesBefore !== null
+                              ? `${r.offsetMinutesBefore} ${t.reminders.minutesBefore}`
+                              : `${t.reminders.atTime} ${r.localTimeOfDay?.slice(0, 5) ?? '09:00'}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteReminder(r.id)}
+                            className="rounded p-1 text-[var(--fg-muted)] hover:text-[var(--danger)] cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
 
             <div className="flex items-center justify-between border-t border-[var(--border)] pt-4">
@@ -619,7 +796,7 @@ export function TaskModal({
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => void handleDeleteTask()}
+                    onClick={() => setConfirmDeleteOpen(true)}
                     className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -647,6 +824,16 @@ export function TaskModal({
           </form>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title={t.task.delete}
+        description={t.task.deleteConfirm}
+        confirmLabel={t.task.delete}
+        busy={saving}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => void handleDeleteTask()}
+      />
     </div>
   );
 }

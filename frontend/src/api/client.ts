@@ -1,10 +1,17 @@
 import type {
   AuthResponse,
+  CalendarFeedTokenResponse,
   CalendarRangeResponse,
   Category,
   CreateTaskPayload,
   OccurrenceOverrideResponse,
+  PagedResult,
   ProblemDetails,
+  PushSubscriptionItem,
+  Reminder,
+  ReminderChannel,
+  SessionItem,
+  StatsResponse,
   Subtask,
   TaskFilterParams,
   TaskItem,
@@ -13,6 +20,7 @@ import type {
   UpdateTaskPayload,
   UpsertOccurrenceOverridePayload,
   UserProfile,
+  VapidPublicKeyResponse,
 } from '../types';
 
 const ACCESS_KEY = 'tm_access_token';
@@ -148,8 +156,36 @@ function buildFilterQuery(filters?: TaskFilterParams): string {
   if (filters?.priority) params.set('priority', filters.priority);
   if (filters?.categoryId) params.set('categoryId', filters.categoryId);
   if (filters?.search?.trim()) params.set('search', filters.search.trim());
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.pageSize) params.set('pageSize', String(filters.pageSize));
+  if (filters?.from) params.set('from', filters.from);
+  if (filters?.to) params.set('to', filters.to);
+  if (filters?.overdueOnly) params.set('overdueOnly', 'true');
+  if (filters?.sortBy) params.set('sortBy', filters.sortBy);
+  if (filters?.sortDir) params.set('sortDir', filters.sortDir);
   const str = params.toString();
   return str ? `?${str}` : '';
+}
+
+async function downloadBlob(path: string, filename: string): Promise<void> {
+  const headers = new Headers();
+  const token = getAccessToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const res = await fetch(`${API_BASE}${path}`, { headers });
+  if (!res.ok) {
+    throw new ApiError(res.status, `HTTP ${res.status}`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export const api = {
@@ -161,6 +197,13 @@ export const api = {
     logout: (refreshToken: string) =>
       request<void>('/api/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }, { auth: false }),
     logoutAll: () => request<void>('/api/auth/logout-all', { method: 'POST' }),
+    getSessions: () => {
+      const rt = getRefreshToken();
+      return request<SessionItem[]>('/api/auth/sessions', {
+        headers: rt ? { 'X-Refresh-Token': rt } : undefined,
+      });
+    },
+    revokeSession: (id: string) => request<void>(`/api/auth/sessions/${id}`, { method: 'DELETE' }),
     forgotPassword: (email: string) =>
       request<void>('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }, { auth: false }),
     resetPassword: (token: string, newPassword: string) =>
@@ -178,6 +221,8 @@ export const api = {
       request<UserProfile>('/api/profile', { method: 'PUT', body: JSON.stringify(body) }),
     changePassword: (body: { currentPassword: string; newPassword: string }) =>
       request<void>('/api/profile/change-password', { method: 'POST', body: JSON.stringify(body) }),
+    changeEmail: (body: { currentPassword: string; newEmail: string }) =>
+      request<UserProfile>('/api/profile/change-email', { method: 'POST', body: JSON.stringify(body) }),
     delete: () => request<void>('/api/profile', { method: 'DELETE' }),
   },
   categories: {
@@ -189,8 +234,12 @@ export const api = {
     delete: (id: string) => request<void>(`/api/categories/${id}`, { method: 'DELETE' }),
   },
   tasks: {
+    getList: (filters?: TaskFilterParams) =>
+      request<PagedResult<TaskItem>>(`/api/tasks${buildFilterQuery(filters)}`),
     getById: (id: string) => request<TaskItem>(`/api/tasks/${id}`),
     getTrash: () => request<TaskItem[]>('/api/tasks/trash'),
+    purgeTrash: () => request<{ deletedCount: number }>('/api/tasks/trash', { method: 'DELETE' }),
+    permanentDelete: (id: string) => request<void>(`/api/tasks/${id}/permanent`, { method: 'DELETE' }),
     create: (body: CreateTaskPayload) =>
       request<TaskItem>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
     update: (id: string, body: UpdateTaskPayload) =>
@@ -209,6 +258,21 @@ export const api = {
       request<void>(`/api/tasks/${id}/occurrences/${occurrenceDate}`, {
         method: 'DELETE',
       }),
+    bulkStatus: (taskIds: string[], status: TaskItemStatus) =>
+      request<{ affectedCount: number }>('/api/tasks/bulk/status', {
+        method: 'POST',
+        body: JSON.stringify({ taskIds, status }),
+      }),
+    bulkReschedule: (taskIds: string[], newStartDate: string) =>
+      request<{ affectedCount: number }>('/api/tasks/bulk/reschedule', {
+        method: 'POST',
+        body: JSON.stringify({ taskIds, newStartDate }),
+      }),
+    bulkDelete: (taskIds: string[]) =>
+      request<{ affectedCount: number }>('/api/tasks/bulk/delete', {
+        method: 'POST',
+        body: JSON.stringify({ taskIds }),
+      }),
     delete: (id: string) => request<void>(`/api/tasks/${id}`, { method: 'DELETE' }),
     restore: (id: string) => request<TaskItem>(`/api/tasks/${id}/restore`, { method: 'POST' }),
   },
@@ -218,10 +282,60 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ title, sortOrder: sortOrder ?? null }),
       }),
-    toggle: (taskId: string, subtaskId: string) =>
-      request<Subtask>(`/api/tasks/${taskId}/subtasks/${subtaskId}/toggle`, { method: 'PATCH' }),
+    toggle: (taskId: string, subtaskId: string, occurrenceDate?: string) =>
+      request<Subtask>(
+        `/api/tasks/${taskId}/subtasks/${subtaskId}/toggle${occurrenceDate ? `?occurrenceDate=${occurrenceDate}` : ''}`,
+        { method: 'PATCH' },
+      ),
+    reorder: (taskId: string, items: { subtaskId: string; sortOrder: number }[]) =>
+      request<Subtask[]>(`/api/tasks/${taskId}/subtasks/reorder`, {
+        method: 'PUT',
+        body: JSON.stringify({ items }),
+      }),
     delete: (taskId: string, subtaskId: string) =>
       request<void>(`/api/tasks/${taskId}/subtasks/${subtaskId}`, { method: 'DELETE' }),
+  },
+  reminders: {
+    getByTask: (taskId: string) => request<Reminder[]>(`/api/tasks/${taskId}/reminders`),
+    create: (
+      taskId: string,
+      body: { channel: ReminderChannel; offsetMinutesBefore?: number | null; localTimeOfDay?: string | null; isEnabled?: boolean },
+    ) =>
+      request<Reminder>(`/api/tasks/${taskId}/reminders`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    delete: (taskId: string, reminderId: string) =>
+      request<void>(`/api/tasks/${taskId}/reminders/${reminderId}`, { method: 'DELETE' }),
+  },
+  push: {
+    getPublicKey: () => request<VapidPublicKeyResponse>('/api/push-subscriptions/public-key'),
+    getAll: () => request<PushSubscriptionItem[]>('/api/push-subscriptions'),
+    subscribe: (body: { endpoint: string; p256dh: string; auth: string }) =>
+      request<PushSubscriptionItem>('/api/push-subscriptions', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    remove: (id: string) => request<void>(`/api/push-subscriptions/${id}`, { method: 'DELETE' }),
+  },
+  stats: {
+    get: (from?: string, to?: string) => {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const q = params.toString();
+      return request<StatsResponse>(`/api/stats${q ? `?${q}` : ''}`);
+    },
+  },
+  export: {
+    downloadJson: () => downloadBlob('/api/export/json', 'timemanager-backup.json'),
+    downloadIcs: (from?: string, to?: string) => {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const q = params.toString();
+      return downloadBlob(`/api/export/ics${q ? `?${q}` : ''}`, 'timemanager.ics');
+    },
   },
   today: {
     get: (filters?: TaskFilterParams) => request<TodayResponse>(`/api/today${buildFilterQuery(filters)}`),
@@ -232,5 +346,7 @@ export const api = {
       const sep = base ? '&' : '?';
       return request<CalendarRangeResponse>(`/api/calendar${base}${sep}from=${from}&to=${to}`);
     },
+    generateFeedToken: () => request<CalendarFeedTokenResponse>('/api/calendar/feed-token', { method: 'POST' }),
+    revokeFeedToken: () => request<void>('/api/calendar/feed-token', { method: 'DELETE' }),
   },
 };

@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { FilterBar } from '../components/FilterBar';
 import { TaskCard } from '../components/TaskCard';
+import { useToast } from '../components/ToastContext';
 import { useI18n } from '../i18n/I18nContext';
 import type { CalendarTaskItem, Category, TaskFilterParams, TaskItemStatus } from '../types';
 import { formatReadableDate } from '../utils/dates';
@@ -18,6 +19,7 @@ interface TodayPageProps {
 export function TodayPage({ categories, onCreateTask, onEditTask }: TodayPageProps) {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const { showToast } = useToast();
   const queryClient = useQueryClient();
 
   const [filters, setFilters] = useState<TaskFilterParams>({
@@ -34,16 +36,37 @@ export function TodayPage({ categories, onCreateTask, onEditTask }: TodayPagePro
 
   const statusMutation = useMutation({
     mutationFn: ({ item, status }: { item: CalendarTaskItem; status: TaskItemStatus }) =>
-      api.tasks.updateStatus(item.taskId, status, item.isRecurring ? item.occurrenceDate : undefined),
-    onSuccess: () => {
+      api.tasks.updateStatus(
+        item.taskId,
+        status,
+        item.isRecurring ? item.originalDate ?? item.occurrenceDate : undefined,
+      ),
+    onSuccess: (_, { item, status }) => {
       void queryClient.invalidateQueries({ queryKey: ['today'] });
       void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      if (item.status !== status) {
+        const occ = item.isRecurring ? item.originalDate ?? item.occurrenceDate : undefined;
+        showToast({
+          message: `${t.task.status}: ${t.status[status]}`,
+          kind: 'success',
+          onUndo: () => {
+            void api.tasks.updateStatus(item.taskId, item.status, occ).then(() => {
+              void queryClient.invalidateQueries({ queryKey: ['today'] });
+              void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+            });
+          },
+        });
+      }
     },
   });
 
   const toggleSubtaskMutation = useMutation({
-    mutationFn: ({ taskId, subtaskId }: { taskId: string; subtaskId: string }) =>
-      api.subtasks.toggle(taskId, subtaskId),
+    mutationFn: ({ item, subtaskId }: { item: CalendarTaskItem; subtaskId: string }) =>
+      api.subtasks.toggle(
+        item.taskId,
+        subtaskId,
+        item.isRecurring ? item.originalDate ?? item.occurrenceDate : undefined,
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['today'] });
       void queryClient.invalidateQueries({ queryKey: ['calendar'] });
@@ -145,7 +168,7 @@ export function TodayPage({ categories, onCreateTask, onEditTask }: TodayPagePro
                 timeZoneId={timeZoneId}
                 onEdit={(i) => onEditTask(i.taskId)}
                 onStatusChange={(i, status) => statusMutation.mutate({ item: i, status })}
-                onToggleSubtask={(taskId, subtaskId) => toggleSubtaskMutation.mutate({ taskId, subtaskId })}
+                onToggleSubtask={(it, subtaskId) => toggleSubtaskMutation.mutate({ item: it, subtaskId })}
               />
             ))}
           </div>
@@ -163,7 +186,7 @@ export function TodayPage({ categories, onCreateTask, onEditTask }: TodayPagePro
                 timeZoneId={timeZoneId}
                 onEdit={(i) => onEditTask(i.taskId)}
                 onStatusChange={(i, status) => statusMutation.mutate({ item: i, status })}
-                onToggleSubtask={(taskId, subtaskId) => toggleSubtaskMutation.mutate({ taskId, subtaskId })}
+                onToggleSubtask={(it, subtaskId) => toggleSubtaskMutation.mutate({ item: it, subtaskId })}
               />
             ))}
           </div>

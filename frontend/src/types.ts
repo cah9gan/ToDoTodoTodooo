@@ -29,6 +29,7 @@ export interface UserProfile {
   displayName: string;
   timeZoneId: string;
   isEmailConfirmed: boolean;
+  pendingEmail?: string | null;
   createdAtUtc: string;
   updatedAtUtc: string;
 }
@@ -186,6 +187,99 @@ export interface TaskFilterParams {
   priority?: TaskPriority | '';
   categoryId?: string | '';
   search?: string;
+  page?: number;
+  pageSize?: number;
+  from?: string;
+  to?: string;
+  overdueOnly?: boolean;
+  sortBy?: 'startDate' | 'createdAt' | 'updatedAt' | 'priority' | 'title';
+  sortDir?: 'asc' | 'desc';
+}
+
+export interface PagedResult<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+}
+
+export type ReminderChannel = 'Email' | 'WebPush';
+
+export interface Reminder {
+  id: string;
+  taskItemId: string;
+  channel: ReminderChannel;
+  offsetMinutesBefore: number | null;
+  localTimeOfDay: string | null;
+  isEnabled: boolean;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
+
+export interface SessionItem {
+  id: string;
+  createdAtUtc: string;
+  lastUsedAtUtc: string | null;
+  expiresAtUtc: string;
+  userAgent: string | null;
+  ipAddress: string | null;
+  isCurrent: boolean;
+}
+
+export interface PushSubscriptionItem {
+  id: string;
+  endpoint: string;
+  userAgent: string | null;
+  createdAtUtc: string;
+  lastSuccessAtUtc: string | null;
+}
+
+export interface VapidPublicKeyResponse {
+  publicKey: string;
+  isConfigured: boolean;
+}
+
+export interface StatsResponse {
+  from: string;
+  to: string;
+  timeZoneId: string;
+  summary: {
+    totalPlanned: number;
+    completed: number;
+    cancelled: number;
+    overdue: number;
+    inProgress: number;
+    notStarted: number;
+    postponed: number;
+    completionRate: number;
+  };
+  byCategory: {
+    categoryId: string | null;
+    name: string;
+    colorHex: string;
+    total: number;
+    completed: number;
+    completionRate: number;
+  }[];
+  byPriority: {
+    priority: TaskPriority;
+    total: number;
+    completed: number;
+    completionRate: number;
+  }[];
+  daily: {
+    date: string;
+    total: number;
+    completed: number;
+    overdue: number;
+  }[];
+}
+
+export interface CalendarFeedTokenResponse {
+  token: string;
+  feedUrl: string;
+  webcalUrl: string;
+  createdAtUtc: string;
 }
 
 export interface ProblemDetails {
