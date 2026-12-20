@@ -818,4 +818,69 @@ public sealed class EndToEndAndSecurityTests
         Assert.Single(remainingSubs);
         Assert.Equal("https://push.example/active", remainingSubs[0].Endpoint);
     }
+
+    [Fact]
+    public async Task Stage13_StatsJsonBackupIcsExportAndWebcalFeed()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        // 2026-12-20 12:00 UTC
+        var anon = factory.CreateClient();
+        var auth = await RegisterUserAsync(anon, "stats@test.com", timeZoneId: "UTC");
+        var client = CreateAuthorizedClient(factory, auth.AccessToken);
+
+        var cat = await (await client.PostAsJsonAsync("/api/categories", new CreateCategoryRequest("Work", "#3B82F6"), JsonOptions))
+            .Content.ReadFromJsonAsync<CategoryResponse>(JsonOptions);
+
+        await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Done yesterday", "Line 1\nLine 2; comma, here", true, new DateOnly(2026, 12, 19), null, null,
+            TaskItemStatus.Completed, TaskPriority.High, cat!.Id, null, null, null), JsonOptions);
+        await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Overdue task", null, true, new DateOnly(2026, 12, 18), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Medium, cat.Id, null, null, null), JsonOptions);
+        await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Today timed", null, false, null,
+            new DateTimeOffset(2026, 12, 20, 14, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 20, 15, 0, 0, TimeSpan.Zero),
+            TaskItemStatus.InProgress, TaskPriority.Low, null, null, null, null), JsonOptions);
+
+        // 1. Stats
+        var stats = await client.GetFromJsonAsync<StatsResponse>("/api/stats?from=2026-12-18&to=2026-12-20", JsonOptions);
+        Assert.NotNull(stats);
+        Assert.Equal(3, stats.Summary.TotalPlanned);
+        Assert.Equal(1, stats.Summary.Completed);
+        Assert.Equal(1, stats.Summary.Overdue);
+        Assert.Equal(33.3, stats.Summary.CompletionRate);
+        Assert.Equal(3, stats.Daily.Count);
+        Assert.Contains(stats.ByCategory, c => c.Name == "Work" && c.Total == 2 && c.Completed == 1);
+        Assert.Contains(stats.ByCategory, c => c.CategoryId == null && c.Total == 1);
+
+        // 2. JSON export contains no password hash or secrets
+        var jsonRaw = await client.GetStringAsync("/api/export/json");
+        Assert.DoesNotContain("argon2id", jsonRaw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("passwordHash", jsonRaw, StringComparison.OrdinalIgnoreCase);
+        var backup = JsonSerializer.Deserialize<JsonBackupResponse>(jsonRaw, JsonOptions);
+        Assert.Equal(2, backup!.SchemaVersion);
+        Assert.Equal(3, backup.Tasks.Count);
+        Assert.Single(backup.Categories);
+
+        // 3. ICS export (RFC 5545 escaping + CRLF)
+        var ics = await client.GetStringAsync("/api/export/ics?from=2026-12-18&to=2026-12-20");
+        Assert.Contains("BEGIN:VCALENDAR\r\n", ics);
+        Assert.Contains("SUMMARY:Done yesterday", ics);
+        Assert.Contains("DESCRIPTION:Line 1\\nLine 2\\; comma\\, here", ics);
+        Assert.Contains("DTSTART:20261220T140000Z", ics);
+
+        // 4. Webcal feed token issue -> anonymous fetch -> revoke -> 404
+        var feedToken = await (await client.PostAsync("/api/calendar/feed-token", null))
+            .Content.ReadFromJsonAsync<CalendarFeedTokenResponse>(JsonOptions);
+        Assert.NotNull(feedToken);
+        Assert.StartsWith("webcal://", feedToken.WebcalUrl);
+
+        var feedResp = await anon.GetAsync($"/api/calendar/feed/{feedToken.Token}.ics");
+        Assert.Equal(HttpStatusCode.OK, feedResp.StatusCode);
+        Assert.Contains("BEGIN:VCALENDAR", await feedResp.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/calendar/feed-token")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync($"/api/calendar/feed/{feedToken.Token}.ics")).StatusCode);
+    }
 }

@@ -3,7 +3,7 @@
 Последнее обновление: 2026-12-20
 
 ## Текущий статус
-- **Backend (`backend/`):** ✅ v1 + разовый перенос/пропуск повторений + **Этапы 8–12 (v2)** готовы (напоминания Email + Web Push, `ReminderHostedService`), **`32 / 32` тестов** (`20 / 20` unit, `12 / 12` integration). Следующий шаг — **Этап 13** (`/api/stats`, экспорт JSON и `.ics`, `webcal`-подписка).
+- **Backend (`backend/`):** ✅ v1 + разовый перенос/пропуск повторений + **Этапы 8–13 (v2)** готовы (`/api/stats`, экспорт JSON и `.ics`, `webcal`-подписка), **`33 / 33` тестов** (`20 / 20` unit, `13 / 13` integration). Следующий шаг — **Этап 14** (документация, `TimeManager.http`, Docker smoke с Mailpit и PostgreSQL).
 - **Frontend (`frontend/`):** ✅ v1 готов + реализован **полноэкранный недельный календарь с 24-часовой временной шкалой** (`WeekTimelineView`) и **разовым drag-and-drop переносом повторяющихся задач** (шаг 15 мин, Toast + Undo, пропуск и сброс переопределения), **`6 / 6` Vitest-тестов**, чистый `npm run build`. Остальные этапы v2 — по [PLAN.md](./PLAN.md#план-реализации-frontend-v2).
 
 ## Журнал обновлений v2 (планирование и реализация)
@@ -19,7 +19,8 @@
 - [x] **Этап 10 (задачи, корзина, подзадачи v2):** реализованы `DELETE /api/tasks/{id}/permanent`, `DELETE /api/tasks/trash`, фильтры `from`/`to`/`overdueOnly` и сортировка (с семантической сортировкой `priority` через SQL `CASE WHEN`), bulk-операции (`status`, `reschedule`, `delete`), `PUT /api/tasks/{taskId}/subtasks/reorder` и пер-датовые статусы подзадач для повторяющихся задач. Тесты: **`29 / 29`** (`19` unit, `10` integration).
 - [x] **Этап 11 (SMTP, смена email, сессии и grace window):** подключён `MailKit 4.18.1` + `MailKitEmailSender` (переключение `Email:Provider`: `Logging` / `Smtp`, в `docker-compose.yml` настроена отправка в `mailpit`), реализованы `POST /api/profile/change-email`, `POST /api/auth/confirm-email-change`, `GET /api/auth/sessions` (метаданные `UserAgent`/`IpAddress`/`LastUsedAtUtc` + `isCurrent`), `DELETE /api/auth/sessions/{id}`, и 15-секундное grace window при ротации `refresh` (в `IMemoryCache`, без хранения raw-токенов в БД). Тесты: **`30 / 30`** (`19` unit, `11` integration).
 - [x] **Этап 12 (напоминания Email + Web Push):** подключён `WebPush 1.0.13`, реализованы `ReminderService` (`GET/POST/PUT/DELETE /api/tasks/{taskId}/reminders`), `PushSubscriptionService` (`/api/push-subscriptions` + VAPID public key), `IWebPushSender` / `WebPushSender` (автоудаление истёкших 404/410 подписок), `ReminderDispatcher` (DST-safe, учёт `IsSkipped`/переносов/терминальных статусов, идемпотентность через `ReminderDeliveryLog`) и фоновый `ReminderHostedService`. Тесты: **`32 / 32`** (`20` unit, `12` integration).
-- [ ] **Этап 13:** статистика `/api/stats`, экспорт JSON / `.ics` и `webcal`-подписка.
+- [x] **Этап 13 (статистика и экспорт):** реализованы `StatsService` (`GET /api/stats?from=...&to=...`), `ExportService` (`GET /api/export/json` без секретов/хешей, `GET /api/export/ics` по RFC 5545 с CRLF и экранированием, `POST/DELETE /api/calendar/feed-token` и `GET /api/calendar/feed/{token}.ics`). Тесты: **`33 / 33`** (`20` unit, `13` integration).
+- [ ] **Этап 14:** обновление `TimeManager.http`, `README.md`, PostgreSQL-проверка и smoke-прогон Docker Compose с Mailpit.
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)

@@ -43,6 +43,8 @@ public static class DependencyInjection
         services.AddScoped<IReminderService, ReminderService>();
         services.AddScoped<IPushSubscriptionService, PushSubscriptionService>();
         services.AddScoped<IReminderDispatcher, ReminderDispatcher>();
+        services.AddScoped<IStatsService, StatsService>();
+        services.AddScoped<IExportService, ExportService>();
 
         return services;
     }
