@@ -426,4 +426,103 @@ public sealed class EndToEndAndSecurityTests
         Assert.Equal(HttpStatusCode.Unauthorized, r2.StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, r3.StatusCode);
     }
+
+    [Fact]
+    public async Task RecurringOccurrenceOverride_ReschedulesSkipsAndResetsWithoutMutatingSeries()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anon = factory.CreateClient();
+        var auth = await RegisterUserAsync(anon, "series@test.com", timeZoneId: "UTC");
+        var client = CreateAuthorizedClient(factory, auth.AccessToken);
+
+        // Yearly-planned weekly Monday task at 09:00–10:00 UTC starting 2026-12-21
+        var createResp = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Еженедельный созвон",
+            null,
+            false,
+            null,
+            new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero),
+            TaskItemStatus.NotStarted,
+            TaskPriority.Medium,
+            null,
+            "#3B82F6",
+            new RecurrenceRuleRequest(RecurrenceFrequency.Weekly, 1, [DayOfWeek.Monday]),
+            null),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var task = (await createResp.Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions))!;
+
+        // 1. Invalid occurrence date (Tuesday is not part of the series) -> 400
+        var invalidResp = await client.PutAsJsonAsync(
+            $"/api/tasks/{task.Id}/occurrences/2026-12-22",
+            new UpsertOccurrenceOverrideRequest(IsSkipped: true),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidResp.StatusCode);
+
+        // 2. Reschedule only 2026-12-21 (Mon 09:00–10:00) -> 2026-12-23 (Wed 14:15–15:15)
+        var moveResp = await client.PutAsJsonAsync(
+            $"/api/tasks/{task.Id}/occurrences/2026-12-21",
+            new UpsertOccurrenceOverrideRequest(
+                RescheduledStartDate: new DateOnly(2026, 12, 23),
+                RescheduledStartAtUtc: new DateTimeOffset(2026, 12, 23, 14, 15, 0, TimeSpan.Zero),
+                RescheduledEndAtUtc: new DateTimeOffset(2026, 12, 23, 15, 15, 0, TimeSpan.Zero)),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, moveResp.StatusCode);
+
+        var weekCal = await client.GetFromJsonAsync<CalendarRangeResponse>(
+            "/api/calendar?from=2026-12-21&to=2026-12-28", JsonOptions);
+        Assert.NotNull(weekCal);
+
+        // Original Monday 2026-12-21 is gone; moved occurrence is on Wednesday 2026-12-23
+        Assert.DoesNotContain(weekCal.Items, i => i.TaskId == task.Id && i.OccurrenceDate == new DateOnly(2026, 12, 21));
+        var moved = Assert.Single(weekCal.Items, i => i.TaskId == task.Id && i.OccurrenceDate == new DateOnly(2026, 12, 23));
+        Assert.True(moved.IsRescheduled);
+        Assert.Equal(new DateOnly(2026, 12, 21), moved.OriginalDate);
+        Assert.Equal(new DateTimeOffset(2026, 12, 23, 14, 15, 0, TimeSpan.Zero), moved.StartAtUtc);
+
+        // Next Monday (and rest of the year) is completely unchanged
+        var nextMon = Assert.Single(weekCal.Items, i => i.TaskId == task.Id && i.OccurrenceDate == new DateOnly(2026, 12, 28));
+        Assert.False(nextMon.IsRescheduled);
+        Assert.Equal(new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero), nextMon.StartAtUtc);
+
+        // 3. Re-move that already-rescheduled occurrence using originalDate (2026-12-21) -> Thursday 16:00
+        var moveAgainResp = await client.PutAsJsonAsync(
+            $"/api/tasks/{task.Id}/occurrences/2026-12-21",
+            new UpsertOccurrenceOverrideRequest(
+                RescheduledStartDate: new DateOnly(2026, 12, 24),
+                RescheduledStartAtUtc: new DateTimeOffset(2026, 12, 24, 16, 0, 0, TimeSpan.Zero),
+                RescheduledEndAtUtc: new DateTimeOffset(2026, 12, 24, 17, 0, 0, TimeSpan.Zero)),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, moveAgainResp.StatusCode);
+
+        var afterReMove = await client.GetFromJsonAsync<CalendarRangeResponse>(
+            "/api/calendar?from=2026-12-21&to=2026-12-27", JsonOptions);
+        var movedThu = Assert.Single(afterReMove!.Items, i => i.TaskId == task.Id);
+        Assert.Equal(new DateOnly(2026, 12, 24), movedThu.OccurrenceDate);
+        Assert.Equal(new DateOnly(2026, 12, 21), movedThu.OriginalDate);
+
+        // 4. Skip 2026-12-28
+        var skipResp = await client.PutAsJsonAsync(
+            $"/api/tasks/{task.Id}/occurrences/2026-12-28",
+            new UpsertOccurrenceOverrideRequest(IsSkipped: true),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, skipResp.StatusCode);
+
+        var afterSkip = await client.GetFromJsonAsync<CalendarRangeResponse>(
+            "/api/calendar?from=2026-12-28&to=2027-01-04", JsonOptions);
+        var jan4 = Assert.Single(afterSkip!.Items, i => i.TaskId == task.Id);
+        Assert.Equal(new DateOnly(2027, 1, 4), jan4.OccurrenceDate);
+
+        // 5. Reset 2026-12-21 back to series schedule
+        var resetResp = await client.DeleteAsync($"/api/tasks/{task.Id}/occurrences/2026-12-21");
+        Assert.Equal(HttpStatusCode.NoContent, resetResp.StatusCode);
+
+        var afterReset = await client.GetFromJsonAsync<CalendarRangeResponse>(
+            "/api/calendar?from=2026-12-21&to=2026-12-27", JsonOptions);
+        var restoredMon = Assert.Single(afterReset!.Items, i => i.TaskId == task.Id);
+        Assert.Equal(new DateOnly(2026, 12, 21), restoredMon.OccurrenceDate);
+        Assert.False(restoredMon.IsRescheduled);
+        Assert.Equal(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero), restoredMon.StartAtUtc);
+    }
 }

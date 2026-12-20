@@ -16,6 +16,8 @@ public interface ITaskService
     Task<TaskItemResponse> CreateAsync(Guid userId, CreateTaskRequest request, CancellationToken cancellationToken = default);
     Task<TaskItemResponse> UpdateAsync(Guid userId, Guid taskId, UpdateTaskRequest request, CancellationToken cancellationToken = default);
     Task<TaskItemResponse> UpdateStatusAsync(Guid userId, Guid taskId, UpdateTaskStatusRequest request, CancellationToken cancellationToken = default);
+    Task<OccurrenceOverrideResponse> UpsertOccurrenceOverrideAsync(Guid userId, Guid taskId, DateOnly occurrenceDate, UpsertOccurrenceOverrideRequest request, CancellationToken cancellationToken = default);
+    Task DeleteOccurrenceOverrideAsync(Guid userId, Guid taskId, DateOnly occurrenceDate, CancellationToken cancellationToken = default);
     Task DeleteAsync(Guid userId, Guid taskId, CancellationToken cancellationToken = default);
     Task<TaskItemResponse> RestoreAsync(Guid userId, Guid taskId, CancellationToken cancellationToken = default);
 }
@@ -275,6 +277,12 @@ public sealed class TaskService : ITaskService
             var existingOverride = task.OccurrenceOverrides.FirstOrDefault(o => o.OccurrenceDate == occDate);
             if (existingOverride is null)
             {
+                var userTimeZone = await GetUserTimeZoneAsync(userId, cancellationToken);
+                if (!RecurrenceExpander.OccursOnDate(task, occDate, userTimeZone))
+                {
+                    throw new ValidationAppException($"Date '{occDate:yyyy-MM-dd}' is not a valid occurrence of this recurring task.");
+                }
+
                 _db.TaskOccurrenceOverrides.Add(new TaskOccurrenceOverride
                 {
                     TaskItemId = task.Id,
@@ -298,6 +306,126 @@ public sealed class TaskService : ITaskService
         await _db.SaveChangesAsync(cancellationToken);
 
         return Map(task);
+    }
+
+    public async Task<OccurrenceOverrideResponse> UpsertOccurrenceOverrideAsync(
+        Guid userId,
+        Guid taskId,
+        DateOnly occurrenceDate,
+        UpsertOccurrenceOverrideRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.Status.HasValue && !Enum.IsDefined(request.Status.Value))
+        {
+            throw new ValidationAppException("Invalid task status.");
+        }
+
+        var task = await _db.Tasks
+            .Include(t => t.RecurrenceRule)
+            .Include(t => t.OccurrenceOverrides)
+            .FirstOrDefaultAsync(t => t.Id == taskId && t.UserId == userId, cancellationToken)
+            ?? throw new NotFoundAppException("Task was not found.");
+
+        if (task.RecurrenceRule is null)
+        {
+            throw new ValidationAppException("Occurrence overrides are only supported for recurring tasks.");
+        }
+
+        var userTimeZone = await GetUserTimeZoneAsync(userId, cancellationToken);
+        var existingOverride = task.OccurrenceOverrides.FirstOrDefault(o => o.OccurrenceDate == occurrenceDate);
+        if (existingOverride is null && !RecurrenceExpander.OccursOnDate(task, occurrenceDate, userTimeZone))
+        {
+            throw new ValidationAppException($"Date '{occurrenceDate:yyyy-MM-dd}' is not a valid occurrence of this recurring task.");
+        }
+
+        DateOnly? resolvedDate = request.RescheduledStartDate;
+        DateTimeOffset? resolvedStartUtc = null;
+        DateTimeOffset? resolvedEndUtc = null;
+
+        if (!request.IsSkipped && (request.RescheduledStartDate.HasValue || request.RescheduledStartAtUtc.HasValue || request.RescheduledEndAtUtc.HasValue))
+        {
+            if (task.IsAllDay)
+            {
+                if (!request.RescheduledStartDate.HasValue)
+                {
+                    throw new ValidationAppException("RescheduledStartDate is required for all-day recurring occurrences.");
+                }
+
+                if (request.RescheduledStartAtUtc.HasValue || request.RescheduledEndAtUtc.HasValue)
+                {
+                    throw new ValidationAppException("All-day recurring occurrences must not specify RescheduledStartAtUtc or RescheduledEndAtUtc.");
+                }
+
+                resolvedDate = request.RescheduledStartDate.Value;
+            }
+            else
+            {
+                if (!request.RescheduledStartAtUtc.HasValue || !request.RescheduledEndAtUtc.HasValue)
+                {
+                    throw new ValidationAppException("RescheduledStartAtUtc and RescheduledEndAtUtc are required for timed recurring occurrences.");
+                }
+
+                resolvedStartUtc = request.RescheduledStartAtUtc.Value.ToUniversalTime();
+                resolvedEndUtc = request.RescheduledEndAtUtc.Value.ToUniversalTime();
+                if (resolvedEndUtc <= resolvedStartUtc)
+                {
+                    throw new ValidationAppException("RescheduledEndAtUtc must be strictly later than RescheduledStartAtUtc.");
+                }
+
+                resolvedDate = DomainRules.ToLocalDate(resolvedStartUtc.Value, userTimeZone);
+            }
+        }
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        if (existingOverride is null)
+        {
+            existingOverride = new TaskOccurrenceOverride
+            {
+                TaskItemId = task.Id,
+                OccurrenceDate = occurrenceDate
+            };
+            _db.TaskOccurrenceOverrides.Add(existingOverride);
+        }
+
+        existingOverride.Status = request.Status ?? existingOverride.Status;
+        existingOverride.IsSkipped = request.IsSkipped;
+        existingOverride.RescheduledStartDate = request.IsSkipped ? null : resolvedDate;
+        existingOverride.RescheduledStartAtUtc = request.IsSkipped ? null : resolvedStartUtc;
+        existingOverride.RescheduledEndAtUtc = request.IsSkipped ? null : resolvedEndUtc;
+        existingOverride.UpdatedAtUtc = nowUtc;
+
+        await _db.SaveChangesAsync(cancellationToken);
+
+        return new OccurrenceOverrideResponse(
+            existingOverride.Id,
+            existingOverride.TaskItemId,
+            existingOverride.OccurrenceDate,
+            existingOverride.Status,
+            existingOverride.IsSkipped,
+            existingOverride.RescheduledStartDate,
+            existingOverride.RescheduledStartAtUtc,
+            existingOverride.RescheduledEndAtUtc,
+            existingOverride.UpdatedAtUtc);
+    }
+
+    public async Task DeleteOccurrenceOverrideAsync(
+        Guid userId,
+        Guid taskId,
+        DateOnly occurrenceDate,
+        CancellationToken cancellationToken = default)
+    {
+        var taskExists = await _db.Tasks.AnyAsync(t => t.Id == taskId && t.UserId == userId, cancellationToken);
+        if (!taskExists)
+        {
+            throw new NotFoundAppException("Task was not found.");
+        }
+
+        var existingOverride = await _db.TaskOccurrenceOverrides
+            .FirstOrDefaultAsync(o => o.TaskItemId == taskId && o.OccurrenceDate == occurrenceDate, cancellationToken)
+            ?? throw new NotFoundAppException("Occurrence override was not found.");
+
+        _db.TaskOccurrenceOverrides.Remove(existingOverride);
+        await _db.SaveChangesAsync(cancellationToken);
     }
 
     public async Task DeleteAsync(Guid userId, Guid taskId, CancellationToken cancellationToken = default)

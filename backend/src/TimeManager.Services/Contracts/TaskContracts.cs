@@ -59,6 +59,24 @@ public sealed record UpdateTaskStatusRequest(
     TaskItemStatus Status,
     DateOnly? OccurrenceDate = null);
 
+public sealed record UpsertOccurrenceOverrideRequest(
+    TaskItemStatus? Status = null,
+    bool IsSkipped = false,
+    DateOnly? RescheduledStartDate = null,
+    DateTimeOffset? RescheduledStartAtUtc = null,
+    DateTimeOffset? RescheduledEndAtUtc = null);
+
+public sealed record OccurrenceOverrideResponse(
+    Guid Id,
+    Guid TaskItemId,
+    DateOnly OccurrenceDate,
+    TaskItemStatus? Status,
+    bool IsSkipped,
+    DateOnly? RescheduledStartDate,
+    DateTimeOffset? RescheduledStartAtUtc,
+    DateTimeOffset? RescheduledEndAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
 public sealed record TaskFilterQuery(
     TaskItemStatus? Status = null,
     TaskPriority? Priority = null,

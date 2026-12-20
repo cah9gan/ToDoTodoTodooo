@@ -277,11 +277,24 @@ namespace TimeManager.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("IsSkipped")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<DateOnly>("OccurrenceDate")
                         .HasColumnType("date");
 
+                    b.Property<DateTimeOffset?>("RescheduledEndAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("RescheduledStartAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly?>("RescheduledStartDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("Status")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
@@ -295,6 +308,8 @@ namespace TimeManager.Data.Migrations
 
                     b.HasIndex("TaskItemId", "OccurrenceDate")
                         .IsUnique();
+
+                    b.HasIndex("TaskItemId", "RescheduledStartDate");
 
                     b.ToTable("task_occurrence_overrides", (string)null);
                 });

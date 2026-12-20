@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatMinutesHm,
+  getMinutesInZone,
   getMonthGridDates,
   getWeekDates,
   localDateTimeToUtcIso,
+  moveTimedTaskToSlotUtc,
   rescheduleTimedTaskUtc,
+  snapMinutes,
   toLocalTimeInput,
 } from './dates';
 import { translations } from '../i18n/translations';
@@ -31,6 +35,24 @@ describe('date utilities', () => {
 
     expect(toLocalTimeInput(moved.startAtUtc, 'Europe/Berlin')).toBe('09:30');
     expect(toLocalTimeInput(moved.endAtUtc, 'Europe/Berlin')).toBe('11:00');
+  });
+
+  it('moves a timed task to a specific day and time slot while preserving duration', () => {
+    const startUtc = localDateTimeToUtcIso('2026-12-21', '09:00', 'Europe/Berlin');
+    const endUtc = localDateTimeToUtcIso('2026-12-21', '10:30', 'Europe/Berlin');
+
+    const moved = moveTimedTaskToSlotUtc(startUtc, endUtc, '2026-12-23', 14 * 60 + 15, 'Europe/Berlin');
+
+    expect(toLocalTimeInput(moved.startAtUtc, 'Europe/Berlin')).toBe('14:15');
+    expect(toLocalTimeInput(moved.endAtUtc, 'Europe/Berlin')).toBe('15:45');
+    expect(getMinutesInZone(moved.startAtUtc, 'Europe/Berlin')).toBe(14 * 60 + 15);
+  });
+
+  it('snaps and formats timeline minutes cleanly', () => {
+    expect(snapMinutes(52, 15)).toBe(45);
+    expect(snapMinutes(53, 15)).toBe(60);
+    expect(snapMinutes(-10, 15)).toBe(0);
+    expect(formatMinutesHm(9 * 60 + 5)).toBe('09:05');
   });
 });
 

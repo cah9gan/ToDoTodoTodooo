@@ -29,6 +29,7 @@ export interface TaskModalProps {
   open: boolean;
   taskId: string | null;
   defaultDate?: string;
+  defaultStartTime?: string;
   timeZoneId: string;
   categories: Category[];
   onClose: () => void;
@@ -39,6 +40,7 @@ export function TaskModal({
   open,
   taskId,
   defaultDate,
+  defaultStartTime,
   timeZoneId,
   categories,
   onClose,
@@ -81,10 +83,19 @@ export function TaskModal({
     if (!taskId) {
       setTitle('');
       setDescription('');
-      setIsAllDay(true);
+      if (defaultStartTime) {
+        const [hh, mm] = defaultStartTime.split(':').map(Number);
+        const endTotal = Math.min(23 * 60 + 59, hh * 60 + mm + 60);
+        const endHm = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
+        setIsAllDay(false);
+        setStartTime(defaultStartTime);
+        setEndTime(endHm);
+      } else {
+        setIsAllDay(true);
+        setStartTime('09:00');
+        setEndTime('10:00');
+      }
       setDate(defaultDate ?? formatDateIso(new Date()));
-      setStartTime('09:00');
-      setEndTime('10:00');
       setStatus('NotStarted');
       setPriority('Medium');
       setCategoryId('');
@@ -139,7 +150,7 @@ export function TaskModal({
         setError(err instanceof ApiError ? err.message : t.common.error);
       })
       .finally(() => setLoadingTask(false));
-  }, [open, taskId, defaultDate, timeZoneId, t.common.error]);
+  }, [open, taskId, defaultDate, defaultStartTime, timeZoneId, t.common.error]);
 
   if (!open) return null;
 

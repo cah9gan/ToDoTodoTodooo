@@ -25,7 +25,8 @@ public sealed record CalendarTaskItemResponse(
     bool IsOverdue,
     DateOnly? OriginalDate,
     bool HasConflict,
-    IReadOnlyList<SubtaskResponse> Subtasks);
+    IReadOnlyList<SubtaskResponse> Subtasks,
+    bool IsRescheduled = false);
 
 public sealed record TodayResponse(
     DateOnly LocalDate,

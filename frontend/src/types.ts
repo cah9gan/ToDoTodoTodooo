@@ -110,7 +110,28 @@ export interface CalendarTaskItem {
   isOverdue: boolean;
   originalDate: string | null;
   hasConflict: boolean;
+  isRescheduled?: boolean;
   subtasks: Subtask[];
+}
+
+export interface UpsertOccurrenceOverridePayload {
+  status?: TaskItemStatus | null;
+  isSkipped?: boolean;
+  rescheduledStartDate?: string | null;
+  rescheduledStartAtUtc?: string | null;
+  rescheduledEndAtUtc?: string | null;
+}
+
+export interface OccurrenceOverrideResponse {
+  id: string;
+  taskItemId: string;
+  occurrenceDate: string;
+  status: TaskItemStatus | null;
+  isSkipped: boolean;
+  rescheduledStartDate: string | null;
+  rescheduledStartAtUtc: string | null;
+  rescheduledEndAtUtc: string | null;
+  updatedAtUtc: string;
 }
 
 export interface TodayResponse {

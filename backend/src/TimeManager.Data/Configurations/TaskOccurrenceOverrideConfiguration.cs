@@ -12,12 +12,16 @@ public sealed class TaskOccurrenceOverrideConfiguration : IEntityTypeConfigurati
         builder.HasKey(o => o.Id);
 
         builder.Property(o => o.Status)
-            .IsRequired()
             .HasConversion<string>()
             .HasMaxLength(32);
 
+        builder.Property(o => o.IsSkipped)
+            .HasDefaultValue(false);
+
         builder.HasIndex(o => new { o.TaskItemId, o.OccurrenceDate })
             .IsUnique();
+
+        builder.HasIndex(o => new { o.TaskItemId, o.RescheduledStartDate });
 
         builder.HasQueryFilter(o => !o.TaskItem.IsDeleted);
 

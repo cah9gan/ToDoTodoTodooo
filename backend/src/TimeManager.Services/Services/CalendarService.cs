@@ -61,12 +61,7 @@ public sealed class CalendarService : ICalendarService
             else
             {
                 // Пропущенные прошлые повторения не дублируются рядом с сегодняшним экземпляром.
-                var todayOccurrences = RecurrenceExpander.Expand(task, todayLocal, todayLocal, timeZone);
-                foreach (var occ in todayOccurrences)
-                {
-                    var effectiveStatus = ResolveOccurrenceStatus(task, occ.LocalDate);
-                    entries.Add(CreateEntry(task, occ.LocalDate, occ.StartAtUtc, occ.EndAtUtc, effectiveStatus, isOverdue: false, originalDate: null));
-                }
+                AppendRecurringEntries(entries, task, todayLocal, todayLocal, timeZone);
             }
         }
 
@@ -115,11 +110,17 @@ public sealed class CalendarService : ICalendarService
 
         foreach (var task in tasks)
         {
-            var occurrences = RecurrenceExpander.Expand(task, from, to, timeZone);
-            foreach (var occ in occurrences)
+            if (task.RecurrenceRule is null)
             {
-                var effectiveStatus = ResolveOccurrenceStatus(task, occ.LocalDate);
-                entries.Add(CreateEntry(task, occ.LocalDate, occ.StartAtUtc, occ.EndAtUtc, effectiveStatus, isOverdue: false, originalDate: null));
+                var occurrences = RecurrenceExpander.Expand(task, from, to, timeZone);
+                foreach (var occ in occurrences)
+                {
+                    entries.Add(CreateEntry(task, occ.LocalDate, occ.StartAtUtc, occ.EndAtUtc, task.Status, isOverdue: false, originalDate: null));
+                }
+            }
+            else
+            {
+                AppendRecurringEntries(entries, task, from, to, timeZone);
             }
         }
 
@@ -172,10 +173,77 @@ public sealed class CalendarService : ICalendarService
         return await query.ToListAsync(cancellationToken);
     }
 
-    private static TaskItemStatus ResolveOccurrenceStatus(TaskItem task, DateOnly occurrenceDate)
+    private static void AppendRecurringEntries(
+        List<WorkingEntry> entries,
+        TaskItem task,
+        DateOnly rangeStart,
+        DateOnly rangeEnd,
+        TimeZoneInfo timeZone)
     {
-        var ov = task.OccurrenceOverrides.FirstOrDefault(o => o.OccurrenceDate == occurrenceDate);
-        return ov?.Status ?? task.Status;
+        var overridesByOriginalDate = task.OccurrenceOverrides
+            .ToDictionary(o => o.OccurrenceDate);
+
+        var occurrences = RecurrenceExpander.Expand(task, rangeStart, rangeEnd, timeZone);
+        foreach (var occ in occurrences)
+        {
+            if (overridesByOriginalDate.TryGetValue(occ.LocalDate, out var ov))
+            {
+                if (ov.IsSkipped)
+                {
+                    continue;
+                }
+
+                if (ov.RescheduledStartDate.HasValue && ov.RescheduledStartDate.Value != occ.LocalDate)
+                {
+                    // Перенесён на другую дату — будет добавлен в проходе по перенесённым overrides, если целевая дата в диапазоне.
+                    continue;
+                }
+
+                var isTimeRescheduled = ov.RescheduledStartAtUtc.HasValue && ov.RescheduledEndAtUtc.HasValue;
+                var startUtc = isTimeRescheduled ? ov.RescheduledStartAtUtc : occ.StartAtUtc;
+                var endUtc = isTimeRescheduled ? ov.RescheduledEndAtUtc : occ.EndAtUtc;
+                var effectiveStatus = ov.Status ?? task.Status;
+                entries.Add(CreateEntry(
+                    task,
+                    occ.LocalDate,
+                    startUtc,
+                    endUtc,
+                    effectiveStatus,
+                    isOverdue: false,
+                    originalDate: isTimeRescheduled ? occ.LocalDate : null,
+                    isRescheduled: isTimeRescheduled));
+            }
+            else
+            {
+                entries.Add(CreateEntry(task, occ.LocalDate, occ.StartAtUtc, occ.EndAtUtc, task.Status, isOverdue: false, originalDate: null));
+            }
+        }
+
+        // Добавляем экземпляры, перенесённые с других дат серии в текущий диапазон [rangeStart, rangeEnd].
+        foreach (var ov in task.OccurrenceOverrides)
+        {
+            if (ov.IsSkipped || !ov.RescheduledStartDate.HasValue)
+            {
+                continue;
+            }
+
+            var targetDate = ov.RescheduledStartDate.Value;
+            if (targetDate == ov.OccurrenceDate || targetDate < rangeStart || targetDate > rangeEnd)
+            {
+                continue;
+            }
+
+            var effectiveStatus = ov.Status ?? task.Status;
+            entries.Add(CreateEntry(
+                task,
+                targetDate,
+                task.IsAllDay ? null : ov.RescheduledStartAtUtc,
+                task.IsAllDay ? null : ov.RescheduledEndAtUtc,
+                effectiveStatus,
+                isOverdue: false,
+                originalDate: ov.OccurrenceDate,
+                isRescheduled: true));
+        }
     }
 
     private static WorkingEntry CreateEntry(
@@ -185,7 +253,8 @@ public sealed class CalendarService : ICalendarService
         DateTimeOffset? endAtUtc,
         TaskItemStatus status,
         bool isOverdue,
-        DateOnly? originalDate)
+        DateOnly? originalDate,
+        bool isRescheduled = false)
     {
         var category = task.Category is null
             ? null
@@ -213,6 +282,7 @@ public sealed class CalendarService : ICalendarService
             task.RecurrenceRule is not null,
             isOverdue,
             originalDate,
+            isRescheduled,
             subtasks);
     }
 
@@ -250,7 +320,8 @@ public sealed class CalendarService : ICalendarService
                 e.IsOverdue,
                 e.OriginalDate,
                 conflicts[i],
-                e.Subtasks));
+                e.Subtasks,
+                e.IsRescheduled));
         }
 
         return result;
@@ -272,5 +343,6 @@ public sealed class CalendarService : ICalendarService
         bool IsRecurring,
         bool IsOverdue,
         DateOnly? OriginalDate,
+        bool IsRescheduled,
         IReadOnlyList<SubtaskResponse> Subtasks) : IConflictCandidate;
 }

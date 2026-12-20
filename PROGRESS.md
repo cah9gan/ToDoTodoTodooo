@@ -3,8 +3,17 @@
 Последнее обновление: 2026-12-20
 
 ## Текущий статус
-- **Backend (`backend/`):** ✅ Перенесён в `backend/`, добавлен CORS, `23 / 23` тестов пройдено, работает в Docker с PostgreSQL 17 (`:8080`).
-- **Frontend (`frontend/`):** ✅ Полностью реализован (React 19 + TypeScript + Vite + Tailwind CSS v4), **RU / EN / FR**, светлая/тёмная темы, `4 / 4` Vitest-тестов, чистый `npm run build`, запущен в Docker (`:3000`) с Nginx-прокси на API.
+- **Backend (`backend/`):** ✅ v1 готов + реализован **разовый перенос/пропуск повторяющихся задач** (`TaskOccurrenceOverride`, миграция `OccurrenceRescheduleAndSkip`, `PUT/DELETE /api/tasks/{id}/occurrences/{date}`, валидация `OccursOnDate`), **`25 / 25` тестов** (`18 / 18` unit, `7 / 7` integration). Остальные этапы v2 — по [PLAN.md](./PLAN.md#план-реализации-backend-v2).
+- **Frontend (`frontend/`):** ✅ v1 готов + реализован **полноэкранный недельный календарь с 24-часовой временной шкалой** (`WeekTimelineView`) и **разовым drag-and-drop переносом повторяющихся задач** (шаг 15 мин, Toast + Undo, пропуск и сброс переопределения), **`6 / 6` Vitest-тестов**, чистый `npm run build`. Остальные этапы v2 — по [PLAN.md](./PLAN.md#план-реализации-frontend-v2).
+
+## Журнал обновлений v2 (планирование и реализация)
+- [x] Проведено интервью по Backend v2 (3 раунда): зафиксированы требования по техдолгу, `TaskOccurrenceOverride` (`isSkipped`/перенос), `SubtaskOccurrenceOverride`, корзине, bulk-операциям, MailKit SMTP + Mailpit, смене email, сессиям с 15с grace window, напоминаниям (Email + Web Push), `/api/stats`, экспорту JSON/ `.ics` и webcal-подписке.
+- [x] Проведено интервью по Frontend v2 (2 раунда): зафиксированы требования по интеграции с Backend v2, `/tasks` + bulk, `/stats` (Recharts), `ProfilePage` (сессии, смена email, Web Push + PWA manifest/SW, экспорт JSON/`.ics`/webcal), `ConfirmDialog`, `Toast` + Undo, авточтению `?token=...`, мобильному меню «Ещё», RU/EN/FR + light/dark, React Testing Library и Playwright E2E.
+- [x] Обновлены `SPEC.md` (разделы 11–12), `PLAN.md` (Этапы 8–19) и `PROGRESS.md` с учётом полноэкранного недельного таймлайна и разового переноса повторяющихся задач без изменения серии.
+- [x] **Backend (`OccurrenceRescheduleAndSkip`):** расширена сущность `TaskOccurrenceOverride` (`Status?`, `IsSkipped`, `RescheduledStartDate`, `RescheduledStartAtUtc`, `RescheduledEndAtUtc`), сгенерирована EF Core миграция PostgreSQL, добавлены `RecurrenceExpander.OccursOnDate`, `PUT/DELETE /api/tasks/{id}/occurrences/{date}`, флаг `IsRescheduled` + `OriginalDate` в ответах календаря и «Сегодня», прогнаны unit/integration тесты (`25 / 25`).
+- [x] **Frontend (`WeekTimelineView`):** переделан недельный режим календаря на всю ширину/высоту экрана с 24-часовой временной шкалой, полосой «Весь день», линией текущего времени, автоскроллом, разнесением пересекающихся задач, кликом по пустому слоту (`defaultStartTime` в `TaskModal`), drag-and-drop по дням и времени (шаг 15 мин) — для повторяющихся задач переносится **только один экземпляр**, добавлены переводы **RU / EN / FR**, Toast с **Undo**, пропуск и сброс переопределения. Пройдены `npm test` (`6 / 6`) и `npm run build`.
+- [x] Пересобрать/перезапустить Docker Compose: применена миграция `20261220224602_OccurrenceRescheduleAndSkip` на живом **PostgreSQL 17**, все 3 контейнера (`postgres` healthy, `api` `:8080`, `frontend` `:3000`) запущены, `UI_STATUS=200`, `PROXY_HEALTH=ok`, эндпоинт `/api/tasks/{id}/occurrences/{date}` подтверждён в Swagger.
+- [ ] Визуально проверить новый недельный таймлайн на http://localhost:3000, зафиксировать изменения коммитом и перейти к **Этапу 8** (техдолг и инфраструктура).
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)

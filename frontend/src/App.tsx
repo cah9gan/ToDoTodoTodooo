@@ -21,6 +21,7 @@ function ProtectedApp() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [defaultDate, setDefaultDate] = useState<string | undefined>(undefined);
+  const [defaultStartTime, setDefaultStartTime] = useState<string | undefined>(undefined);
 
   const { data: categories = [] } = useQuery({
     queryKey: ['categories'],
@@ -40,15 +41,17 @@ function ProtectedApp() {
     return <Navigate to="/auth" replace />;
   }
 
-  const openCreate = (date?: string) => {
+  const openCreate = (date?: string, startTime?: string) => {
     setEditingTaskId(null);
     setDefaultDate(date);
+    setDefaultStartTime(startTime);
     setModalOpen(true);
   };
 
   const openEdit = (taskId: string) => {
     setEditingTaskId(taskId);
     setDefaultDate(undefined);
+    setDefaultStartTime(undefined);
     setModalOpen(true);
   };
 
@@ -85,6 +88,7 @@ function ProtectedApp() {
         open={modalOpen}
         taskId={editingTaskId}
         defaultDate={defaultDate}
+        defaultStartTime={defaultStartTime}
         timeZoneId={user.timeZoneId}
         categories={categories}
         onClose={() => setModalOpen(false)}

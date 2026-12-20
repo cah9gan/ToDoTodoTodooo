@@ -15,6 +15,11 @@ public sealed record ExpandedOccurrence(
 /// </summary>
 public static class RecurrenceExpander
 {
+    public static bool OccursOnDate(TaskItem task, DateOnly date, TimeZoneInfo userTimeZone)
+    {
+        return Expand(task, date, date, userTimeZone).Any(o => o.LocalDate == date);
+    }
+
     public static IReadOnlyList<ExpandedOccurrence> Expand(
         TaskItem task,
         DateOnly rangeStart,

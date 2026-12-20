@@ -173,6 +173,43 @@ export function rescheduleTimedTaskUtc(
   return { startAtUtc: nextStartIso, endAtUtc: nextEndIso };
 }
 
+export function getMinutesInZone(isoUtc: string, timeZoneId: string): number {
+  const hm = toLocalTimeInput(isoUtc, timeZoneId);
+  const [hh, mm] = hm.split(':').map(Number);
+  return hh * 60 + mm;
+}
+
+export function formatMinutesHm(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function snapMinutes(minutes: number, step = 15): number {
+  const snapped = Math.round(minutes / step) * step;
+  return Math.max(0, Math.min(24 * 60 - step, snapped));
+}
+
+/**
+ * Moves a timed task (or single occurrence) to a specific local date and start minute-of-day,
+ * preserving its duration.
+ */
+export function moveTimedTaskToSlotUtc(
+  startAtUtc: string,
+  endAtUtc: string,
+  targetDateIso: string,
+  targetStartMinutes: number,
+  timeZoneId: string,
+): { startAtUtc: string; endAtUtc: string } {
+  const durationMs = Math.max(15 * 60_000, new Date(endAtUtc).getTime() - new Date(startAtUtc).getTime());
+  const clampedStart = Math.max(0, Math.min(24 * 60 - 15, targetStartMinutes));
+  const timeHm = formatMinutesHm(clampedStart);
+  const nextStartIso = localDateTimeToUtcIso(targetDateIso, timeHm, timeZoneId);
+  const nextEndIso = new Date(new Date(nextStartIso).getTime() + durationMs).toISOString();
+  return { startAtUtc: nextStartIso, endAtUtc: nextEndIso };
+}
+
 export function detectBrowserTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

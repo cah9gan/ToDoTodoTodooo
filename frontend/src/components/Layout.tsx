@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   CalendarDays,
   CheckCircle2,
@@ -19,6 +19,8 @@ interface LayoutProps {
 export function Layout({ onNewTask }: LayoutProps) {
   const { user, logout } = useAuth();
   const { t } = useI18n();
+  const location = useLocation();
+  const isFullWidth = location.pathname.startsWith('/calendar');
 
   const navItems = [
     { to: '/today', label: t.nav.today, icon: CheckCircle2 },
@@ -112,8 +114,14 @@ export function Layout({ onNewTask }: LayoutProps) {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto px-4 py-6 pb-24 md:px-8 md:py-8 md:pb-8">
-          <div className="mx-auto max-w-6xl">
+        <main
+          className={`flex-1 overflow-y-auto ${
+            isFullWidth
+              ? 'px-3 py-4 pb-20 md:px-5 md:py-4 md:pb-4'
+              : 'px-4 py-6 pb-24 md:px-8 md:py-8 md:pb-8'
+          }`}
+        >
+          <div className={isFullWidth ? 'flex min-h-full w-full flex-col' : 'mx-auto max-w-6xl'}>
             <Outlet />
           </div>
         </main>

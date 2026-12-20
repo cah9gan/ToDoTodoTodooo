@@ -172,4 +172,24 @@ public sealed class RecurrenceExpanderTests
             Assert.Equal(TimeSpan.FromHours(1), occ.EndAtUtc!.Value - occ.StartAtUtc.Value);
         }
     }
+
+    [Fact]
+    public void OccursOnDate_MatchesScheduleAccurately()
+    {
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2026, 12, 14), // Monday
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Weekly,
+                Interval = 1,
+                DaysOfWeekMask = DomainRules.DaysOfWeekToMask([DayOfWeek.Monday, DayOfWeek.Wednesday])
+            }
+        };
+
+        Assert.True(RecurrenceExpander.OccursOnDate(task, new DateOnly(2026, 12, 14), TimeZoneInfo.Utc));
+        Assert.False(RecurrenceExpander.OccursOnDate(task, new DateOnly(2026, 12, 15), TimeZoneInfo.Utc));
+        Assert.True(RecurrenceExpander.OccursOnDate(task, new DateOnly(2026, 12, 23), TimeZoneInfo.Utc));
+    }
 }

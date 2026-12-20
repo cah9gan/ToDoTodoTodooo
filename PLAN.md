@@ -47,8 +47,101 @@
 - [x] Реализовать контроллеры (`Auth`, `Profile`, `Categories`, `Tasks`, `Subtasks`, `Today`, `Calendar`).
 - [x] Создать `TimeManager.http` и `README.md`.
 
-## Этап 7. Тестирование и приёмка
+## Этап 7. Тестирование и приёмка (v1)
 - [x] **Unit-тесты (`TimeManager.UnitTests`)** — 17/17 пройдено.
 - [x] **Интеграционные тесты (`TimeManager.IntegrationTests`)** — 6/6 пройдено (включая негативные сценарии и изоляцию пользователей).
 - [x] **Проверка Swagger и smoke-прогон** — `HEALTH=ok`, `SWAGGER_JSON=200`, `SWAGGER_UI=200`.
 - [x] Проверить `dotnet build` и `dotnet test`.
+
+---
+
+# План реализации Backend v2
+
+Опирается на раздел 11 в [SPEC.md](./SPEC.md). Реализуется поэтапно после согласования.
+
+## Этап 8. Стабилизация, исправление багов и инфраструктура (техдолг)
+- [ ] Сузить SQL-запросы в `CalendarService.LoadActiveTasksForCalendarAsync` (не загружать в память неактуальные разовые/завершённые задачи для `today` и `[from, to]`).
+- [ ] Подключить `UseForwardedHeaders` в `Program.cs` (с доверием к локальным/docker-сетям прокси), чтобы Rate Limiting работал по реальному IP клиента за Nginx.
+- [ ] В `ProfileService.UpdateProfileAsync` пересчитывать `StartDate` у существующих задач со временем (`!IsAllDay && StartAtUtc != null`) при смене `TimeZoneId`.
+- [x] В `TaskService.UpdateStatusAsync` валидировать, что `occurrenceDate` входит в расписание `RecurrenceRule` (или является перенесённой датой существующего override).
+- [ ] В `RecurrenceExpander` поддержать `Interval` для частоты `Weekdays` (покрыть unit-тестами).
+- [ ] Разделить health-эндпоинты: `/health` (обратная совместимость, liveness), `/health/live` и `/health/ready` (проверка подключения к PostgreSQL).
+- [ ] Заменить плейсхолдер `Security:FrontendBaseUrl` в конфиге и переменных окружения `docker-compose.yml`.
+- [ ] Добавить фоновый `TokenCleanupHostedService` для периодического удаления истёкших/отозванных `RefreshToken` и истёкших/использованных `OneTimeToken`.
+- [ ] Добавить **Mailpit** в `docker-compose.yml` для локальной проверки писем.
+
+## Этап 9. Расширение модели данных и миграция v2 (`Domain` + `Data`)
+- [ ] Расширить `RefreshToken`: поля `UserAgent`, `IpAddress`, `LastUsedAtUtc`.
+- [ ] Расширить `User`: `PendingEmail`, `CalendarFeedTokenHash`, `CalendarFeedTokenCreatedAtUtc`.
+- [ ] Добавить `OneTimeTokenPurpose.EmailChange`.
+- [x] Расширить `TaskOccurrenceOverride`: nullable `Status`, `IsSkipped`, `RescheduledStartDate`, `RescheduledStartAtUtc`, `RescheduledEndAtUtc` + конфигурация и индексы.
+- [ ] Добавить сущности: `SubtaskOccurrenceOverride`, `TaskReminder`, `PushSubscription`, `ReminderDeliveryLog`.
+- [ ] Добавить EF-конфигурации, уникальные индексы, каскадное удаление и сгенерировать миграцию PostgreSQL `BackendV2` *(часть по `TaskOccurrenceOverride` вынесена в миграцию `OccurrenceRescheduleAndSkip`)*.
+
+## Этап 10. Задачи, корзина, подзадачи и повторения v2
+- [ ] Реализовать окончательное удаление (`DELETE /api/tasks/{id}/permanent`) и очистку корзины (`DELETE /api/tasks/trash`).
+- [ ] Расширить `GET /api/tasks`: фильтры `from`, `to`, `overdueOnly` и сортировка (`sortBy`, `sortDir`).
+- [ ] Реализовать массовые операции: `POST /api/tasks/bulk/status`, `POST /api/tasks/bulk/reschedule`, `POST /api/tasks/bulk/delete`.
+- [x] Реализовать пропуск и перенос отдельного экземпляра повторяющейся задачи (`PUT /api/tasks/{id}/occurrences/{date}`, `DELETE /api/tasks/{id}/occurrences/{date}`) и учёт этих переопределений в `CalendarService` / `RecurrenceExpander` (с валидацией `OccursOnDate` и флагом `isRescheduled` + `originalDate`).
+- [ ] Реализовать `PUT /api/tasks/{taskId}/subtasks/reorder`.
+- [ ] Реализовать независимое переключение подзадач для конкретной даты повторяющейся задачи (`occurrenceDate` в `PATCH /api/tasks/{taskId}/subtasks/{subtaskId}/toggle` и `PUT`) с возвратом эффективных статусов в `/api/today` и `/api/calendar`.
+
+## Этап 11. Безопасность, сессии, смена email и SMTP
+- [ ] Реализовать `MailKitEmailSender` (SMTP) и выбор провайдера `Email:Provider` (`Logging` / `Smtp`). Добавить шаблон письма для смены email и уведомления на старый адрес.
+- [ ] Реализовать смену email: `POST /api/profile/change-email` (проверка пароля, отправка токена на новый email) и `POST /api/auth/confirm-email-change` (перенос email + уведомление на старый адрес + сброс `PendingEmail`).
+- [ ] Реализовать список и отзыв сессий: `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}`, сохранение `UserAgent` / `IpAddress` / `LastUsedAtUtc`.
+- [ ] Добавить 15-секундное grace window при ротации `refresh`-токена (через краткоживущий кэш в памяти без хранения raw-токенов в БД; после окна повторное использование отзывает все сессии).
+
+## Этап 12. Напоминания и уведомления (Email + Web Push)
+- [ ] Реализовать CRUD напоминаний на задачу (множественные напоминания, сдвиг `OffsetMinutesBefore` для задач со временем и `LocalTimeOfDay` по умолчанию `09:00` для `all-day`, поддержка повторяющихся экземпляров).
+- [ ] Реализовать управление Web Push подписками (`/api/push-subscriptions`: регистрация, список, удаление, публичный VAPID-ключ).
+- [ ] Реализовать `IReminderDispatcher` с каналами **Email** (`IEmailSender`) и **Web Push** (`Lib.Net.Http.WebPush` / `WebPush`).
+- [ ] Реализовать фоновый `ReminderHostedService` с расчётом локального времени пользователя (DST-safe), учётом `IsSkipped` / переносов / терминальных статусов и идемпотентностью через `ReminderDeliveryLog`.
+
+## Этап 13. Статистика и экспорт (`.ics` + JSON)
+- [ ] Реализовать `GET /api/stats?from=...&to=...` (сводка: создано, выполнено, отменено, просрочено, `%` выполнения; разбивки по категориям и приоритетам; динамика по дням).
+- [ ] Реализовать `GET /api/export/json` (полный бэкап данных пользователя без секретов и токенов).
+- [ ] Реализовать генератор `.ics` (RFC 5545): `GET /api/export/ics` (авторизованная выгрузка) и webcal-подписка по секретному токену (`POST /api/calendar/feed-token`, `DELETE /api/calendar/feed-token`, `GET /api/calendar/feed/{token}.ics`).
+
+## Этап 14. Тестирование, документация и приёмка v2
+- [ ] Обновить/дополнить unit-тесты (skip/reschedule повторений, `Weekdays` interval, пер-датовые подзадачи, `stats`, `.ics`-генератор, расчёт времени напоминаний с DST, grace window).
+- [ ] Продублировать/перевести интеграционные тесты на реальный **PostgreSQL** (через Testcontainers или конфигурируемый connection string для CI/локального запуска).
+- [ ] Обновить `TimeManager.http`, Swagger-описания, `README.md` (новые переменные SMTP/VAPID/Mailpit) и `PROGRESS.md`.
+- [ ] Прогнать `dotnet build`, `dotnet test` и smoke-проверку Docker Compose (API + PostgreSQL + Mailpit + Frontend).
+
+---
+
+# План реализации Frontend v2
+
+Опирается на раздел 12 в [SPEC.md](./SPEC.md). Начинается после готовности соответствующих эндпоинтов Backend v2 (или параллельно по этапам).
+
+## Этап 15. Дизайн-система, общие компоненты, навигация и ссылки из писем
+- [ ] Подключить `Recharts` (и настроить цвета/подсказки под CSS-переменные light/dark).
+- [ ] Реализовать единый `ConfirmDialog` и заменить все `window.confirm`.
+- [ ] Реализовать `Toast`-систему (успех/ошибка + кнопка **Undo** при мягком удалении и смене статуса).
+- [ ] Улучшить типографику, отступы, пустые состояния, скелетоны загрузки и единый вид карточек/модалов.
+- [ ] Обновить навигацию (`Layout`): добавить `/tasks` и `/stats`; на мобильном — 4 основных таба + меню **«Ещё»** (`Категории`, `Корзина`, `Профиль`).
+- [ ] Добавить маршруты/обработку `?token=...` из ссылок писем (подтверждение email, сброс пароля, подтверждение смены email).
+- [ ] Дополнить словари **RU / EN / FR** для всех новых элементов интерфейса.
+
+## Этап 16. API-клиент, типы и интеграция повторений/подзадач/корзины
+- [ ] Обновить `types.ts` и `api/client.ts` под все новые эндпоинты Backend v2.
+- [x] В `CalendarPage`: обновить недельный вид (`WeekTimelineView`) на **полный экран с 24-часовой временной шкалой**, полосой `all-day`, линией текущего времени, разнесением пересекающихся задач и drag-and-drop по дням/слотам (шаг 15 мин). Для повторяющихся задач drag-and-drop переносит **только один экземпляр** (`PUT /api/tasks/{id}/occurrences/{originalDate}`) без изменения всей серии; добавлены Toast с **Undo**, пропуск и сброс переопределения.
+- [ ] В `TodayPage` и `CalendarPage`: передавать `occurrenceDate` при переключении подзадач повторяющихся задач.
+- [ ] В `TaskModal`: добавить переупорядочивание подзадач (`reorder`), секцию напоминаний (`Email` / `WebPush`, множественные правила) и управление текущим экземпляром повторения.
+- [ ] В `TrashPage`: добавить «Удалить навсегда» и «Очистить корзину» через `ConfirmDialog`.
+
+## Этап 17. Новые страницы `/tasks` и `/stats`
+- [ ] Реализовать страницу **«Все задачи» (`/tasks`)**: пагинация, поиск, фильтры (`status`, `priority`, `categoryId`, `from`, `to`, `overdueOnly`), сортировка (`sortBy`, `sortDir`) и панель **bulk-действий** (`status`, `reschedule`, `delete`).
+- [ ] Реализовать страницу **«Статистика» (`/stats`)**: выбор периода + пресеты, сводные карточки и графики **Recharts** (динамика по дням, категории, приоритеты) с поддержкой light/dark и RU/EN/FR.
+
+## Этап 18. Расширение `ProfilePage`, PWA и Web Push
+- [ ] Добавить секцию **«Активные сессии»** (список устройств с `UserAgent`, `IpAddress`, `LastUsedAtUtc`, отметка текущей и отзыв).
+- [ ] Добавить секцию **«Смена email»** (пароль + новый email + отображение `PendingEmail`).
+- [ ] Добавить секцию **«Экспорт и подписка»**: скачивание JSON, скачивание `.ics`, выпуск/копирование/отзыв `webcal`-ссылки.
+- [ ] Добавить базовый `manifest.json` и Service Worker (`sw.js`) для приёма **Web Push** уведомлений (без сложного оффлайн-кэша), плюс управление подпиской в `ProfilePage`.
+
+## Этап 19. Тестирование и приёмка Frontend v2
+- [ ] Подключить **React Testing Library** к Vitest и покрыть ключевые компоненты/модалы (`TaskModal`, `ConfirmDialog`, диалог drag-and-drop повторений, `FilterBar`, API-клиент).
+- [ ] Настроить **Playwright** и написать E2E-тесты основных потоков (`auth`, `today`, `calendar`, `tasks` + bulk, `trash` + permanent delete, `profile`, `stats`).
+- [ ] Прогнать `npm test`, `npm run build`, E2E-тесты, обновить `PROGRESS.md` и проверить стек в Docker Compose.

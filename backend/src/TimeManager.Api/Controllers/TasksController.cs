@@ -86,6 +86,33 @@ public sealed class TasksController : ControllerBase
         return Ok(await _taskService.UpdateStatusAsync(User.GetUserId(), id, request, cancellationToken));
     }
 
+    /// <summary>Переопределить один экземпляр повторяющейся задачи (статус, пропуск или разовый перенос даты/времени без изменения всей серии).</summary>
+    [HttpPut("{id:guid}/occurrences/{date}")]
+    [ProducesResponseType(typeof(OccurrenceOverrideResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<OccurrenceOverrideResponse>> UpsertOccurrenceOverride(
+        Guid id,
+        DateOnly date,
+        UpsertOccurrenceOverrideRequest request,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await _taskService.UpsertOccurrenceOverrideAsync(User.GetUserId(), id, date, request, cancellationToken));
+    }
+
+    /// <summary>Сбросить переопределение одного экземпляра повторяющейся задачи (вернуть к правилу серии).</summary>
+    [HttpDelete("{id:guid}/occurrences/{date}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteOccurrenceOverride(
+        Guid id,
+        DateOnly date,
+        CancellationToken cancellationToken)
+    {
+        await _taskService.DeleteOccurrenceOverrideAsync(User.GetUserId(), id, date, cancellationToken);
+        return NoContent();
+    }
+
     /// <summary>Мягкое удаление задачи (перенос в корзину).</summary>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

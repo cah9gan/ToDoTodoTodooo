@@ -3,6 +3,7 @@ import type {
   CalendarRangeResponse,
   Category,
   CreateTaskPayload,
+  OccurrenceOverrideResponse,
   ProblemDetails,
   Subtask,
   TaskFilterParams,
@@ -10,6 +11,7 @@ import type {
   TaskItemStatus,
   TodayResponse,
   UpdateTaskPayload,
+  UpsertOccurrenceOverridePayload,
   UserProfile,
 } from '../types';
 
@@ -195,6 +197,15 @@ export const api = {
       request<TaskItem>(`/api/tasks/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status, occurrenceDate: occurrenceDate ?? null }),
+      }),
+    upsertOccurrence: (id: string, occurrenceDate: string, body: UpsertOccurrenceOverridePayload) =>
+      request<OccurrenceOverrideResponse>(`/api/tasks/${id}/occurrences/${occurrenceDate}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    deleteOccurrence: (id: string, occurrenceDate: string) =>
+      request<void>(`/api/tasks/${id}/occurrences/${occurrenceDate}`, {
+        method: 'DELETE',
       }),
     delete: (id: string) => request<void>(`/api/tasks/${id}`, { method: 'DELETE' }),
     restore: (id: string) => request<TaskItem>(`/api/tasks/${id}/restore`, { method: 'POST' }),
