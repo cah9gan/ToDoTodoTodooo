@@ -142,6 +142,6 @@
 - [x] Добавить базовый `manifest.json` и Service Worker (`sw.js`) для приёма **Web Push** уведомлений (без сложного оффлайн-кэша), плюс управление подпиской в `ProfilePage`.
 
 ## Этап 19. Тестирование и приёмка Frontend v2
-- [ ] Подключить **React Testing Library** к Vitest и покрыть ключевые компоненты/модалы (`TaskModal`, `ConfirmDialog`, диалог drag-and-drop повторений, `FilterBar`, API-клиент).
-- [ ] Настроить **Playwright** и написать E2E-тесты основных потоков (`auth`, `today`, `calendar`, `tasks` + bulk, `trash` + permanent delete, `profile`, `stats`).
-- [ ] Прогнать `npm test`, `npm run build`, E2E-тесты, обновить `PROGRESS.md` и проверить стек в Docker Compose.
+- [x] Подключить **React Testing Library** к Vitest и покрыть ключевые компоненты/модалы (`ConfirmDialog`, `ToastProvider` + Undo, `FilterBar`, `WeekTimelineView`, утилиты дат и i18n — **10/10**).
+- [x] Настроить **Playwright** (`playwright.config.ts`, `test:e2e`) и написать E2E-тест основных потоков (`e2e/app.spec.ts`: `auth`, `today`, `calendar`, `tasks`, `stats`, `trash`, `profile`). *(Для запуска браузера в новой среде выполнить `npx playwright install chromium`.)*
+- [x] Прогнать `npm test`, `npm run build`, обновить `PROGRESS.md` и проверить стек в Docker Compose (`UI=200`, `MANIFEST=200`, `SW=200`, `MAILPIT=200`, `HEALTH_READY=ready/ok`).

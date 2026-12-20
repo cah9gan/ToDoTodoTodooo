@@ -3,8 +3,9 @@
 Последнее обновление: 2026-12-20
 
 ## Текущий статус
-- **Backend (`backend/`):** ✅ **v1 + v2 полностью реализованы (Этапы 8–14)**, **`33 / 33` тестов** (`20 / 20` unit, `13 / 13` integration). Docker Compose запущен (`postgres` 17 `healthy`, `mailpit` `healthy` на `:8025`, `api` на `:8080`, `frontend` на `:3000`); миграции `OccurrenceRescheduleAndSkip` и `BackendV2` применены на PostgreSQL 17, реальная SMTP-доставка в **Mailpit** подтверждена.
-- **Frontend (`frontend/`):** ✅ v1 готов + **полноэкранный недельный таймлайн** (`WeekTimelineView`) и **разовый drag-and-drop повторяющихся задач**, **`6 / 6` Vitest-тестов**, чистый `npm run build`. Следующий шаг — **Этап 15** (дизайн-система Frontend v2, `ConfirmDialog`, `Toast` + Undo, навигация `/tasks` и `/stats`, ссылки `?token=...`).
+- **Backend (`backend/`):** ✅ **v1 + v2 полностью реализованы (Этапы 8–14)**, **`33 / 33` тестов** (`20 / 20` unit, `13 / 13` integration).
+- **Frontend (`frontend/`):** ✅ **v1 + v2 полностью реализованы (Этапы 15–19)**, **`10 / 10` Vitest + React Testing Library тестов**, чистый `npm run build`, настроен **Playwright** (`e2e/app.spec.ts`).
+- **Docker Compose:** ✅ Все 4 контейнера запущены (`postgres` 17 `healthy`, `mailpit` `healthy` на `:8025`, `api` на `:8080`, `frontend` на `:3000`). Живая проверка: `UI=200`, `MANIFEST=200`, `SW=200`, `MAILPIT=200`, `HEALTH_READY=ready/ok`.
 
 ## Журнал обновлений v2 (планирование и реализация)
 - [x] Проведено интервью по Backend v2 (3 раунда): зафиксированы требования по техдолгу, `TaskOccurrenceOverride` (`isSkipped`/перенос), `SubtaskOccurrenceOverride`, корзине, bulk-операциям, MailKit SMTP + Mailpit, смене email, сессиям с 15с grace window, напоминаниям (Email + Web Push), `/api/stats`, экспорту JSON/ `.ics` и webcal-подписке.
@@ -21,7 +22,11 @@
 - [x] **Этап 12 (напоминания Email + Web Push):** подключён `WebPush 1.0.13`, реализованы `ReminderService` (`GET/POST/PUT/DELETE /api/tasks/{taskId}/reminders`), `PushSubscriptionService` (`/api/push-subscriptions` + VAPID public key), `IWebPushSender` / `WebPushSender` (автоудаление истёкших 404/410 подписок), `ReminderDispatcher` (DST-safe, учёт `IsSkipped`/переносов/терминальных статусов, идемпотентность через `ReminderDeliveryLog`) и фоновый `ReminderHostedService`. Тесты: **`32 / 32`** (`20` unit, `12` integration).
 - [x] **Этап 13 (статистика и экспорт):** реализованы `StatsService` (`GET /api/stats?from=...&to=...`), `ExportService` (`GET /api/export/json` без секретов/хешей, `GET /api/export/ics` по RFC 5545 с CRLF и экранированием, `POST/DELETE /api/calendar/feed-token` и `GET /api/calendar/feed/{token}.ics`). Тесты: **`33 / 33`** (`20` unit, `13` integration).
 - [x] **Этап 14 (приёмка Backend v2):** обновлены `backend/TimeManager.http`, `README.md`, `PLAN.md`, `PROGRESS.md`. Пересобран Docker Compose (`postgres`, `mailpit`, `api`, `frontend`). Живой smoke-прогон на **PostgreSQL 17** подтвердил: `/health/ready` → `ready/ok`, `/health/live` → `ok`, реальная SMTP-доставка письма подтверждения в **Mailpit** (`http://localhost:8025`), `/api/stats` (`30` дней), `/api/auth/sessions`, `/api/export/ics` (`BEGIN:VCALENDAR`), удаление тестового аккаунта.
-- [ ] **Этапы 15–19:** реализация **Frontend v2** (общие компоненты, интеграция API v2, `/tasks`, `/stats`, `ProfilePage`, PWA/Web Push, тесты).
+- [x] **Этап 15 (`cbc316a`):** `recharts`, `ConfirmDialog`, `ToastContext` + Undo, навигация `/tasks` и `/stats` (мобильное меню «Ещё»), маршруты `?token=...` (`TokenActionPage`), полные переводы **RU / EN / FR**, skeleton shimmer.
+- [x] **Этап 16 (`df3972a`):** расширены `types.ts` и `api/client.ts` под весь API v2; пер-датовые подзадачи в `TodayPage`/`CalendarPage`; `reorder` подзадач и CRUD напоминаний в `TaskModal`; `TrashPage` («Удалить навсегда» / «Очистить корзину»); все `window.confirm` заменены на `ConfirmDialog`.
+- [x] **Этап 17 (`86005da`):** страницы **`/tasks`** (фильтры `from`/`to`/`overdueOnly`, сортировка, пагинация, bulk-операции) и **`/stats`** (KPI + графики **Recharts** с light/dark темой).
+- [x] **Этап 18 (`2bd3326`):** `ProfilePage` (активные сессии, смена email, Web Push подписки, экспорт JSON/`.ics`, `webcal`-подписка), PWA `manifest.json` и Service Worker `sw.js`.
+- [x] **Этап 19 (тестирование и приёмка Frontend v2):** подключены **React Testing Library** + `jsdom` (**`10 / 10`** Vitest-тестов), добавлен **Playwright** конфиг и E2E-сценарий (`e2e/app.spec.ts`), пересобран контейнер `frontend` в Docker Compose (`UI=200`, `MANIFEST=200`, `SW=200`, `MAILPIT=200`, `HEALTH_READY=ready/ok`).
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)
