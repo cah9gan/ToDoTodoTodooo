@@ -87,10 +87,10 @@
 - [x] Реализовать независимое переключение подзадач для конкретной даты повторяющейся задачи (`occurrenceDate` в `PATCH /api/tasks/{taskId}/subtasks/{subtaskId}/toggle` и `PUT`) с возвратом эффективных статусов в `/api/today` и `/api/calendar`.
 
 ## Этап 11. Безопасность, сессии, смена email и SMTP
-- [ ] Реализовать `MailKitEmailSender` (SMTP) и выбор провайдера `Email:Provider` (`Logging` / `Smtp`). Добавить шаблон письма для смены email и уведомления на старый адрес.
-- [ ] Реализовать смену email: `POST /api/profile/change-email` (проверка пароля, отправка токена на новый email) и `POST /api/auth/confirm-email-change` (перенос email + уведомление на старый адрес + сброс `PendingEmail`).
-- [ ] Реализовать список и отзыв сессий: `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}`, сохранение `UserAgent` / `IpAddress` / `LastUsedAtUtc`.
-- [ ] Добавить 15-секундное grace window при ротации `refresh`-токена (через краткоживущий кэш в памяти без хранения raw-токенов в БД; после окна повторное использование отзывает все сессии).
+- [x] Реализовать `MailKitEmailSender` (SMTP) и выбор провайдера `Email:Provider` (`Logging` / `Smtp`). Добавить шаблон письма для смены email и уведомления на старый адрес.
+- [x] Реализовать смену email: `POST /api/profile/change-email` (проверка пароля, отправка токена на новый email) и `POST /api/auth/confirm-email-change` (перенос email + уведомление на старый адрес + сброс `PendingEmail`).
+- [x] Реализовать список и отзыв сессий: `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}`, сохранение `UserAgent` / `IpAddress` / `LastUsedAtUtc`.
+- [x] Добавить 15-секундное grace window при ротации `refresh`-токена (через краткоживущий кэш в памяти без хранения raw-токенов в БД; после окна повторное использование отзывает все сессии).
 
 ## Этап 12. Напоминания и уведомления (Email + Web Push)
 - [ ] Реализовать CRUD напоминаний на задачу (множественные напоминания, сдвиг `OffsetMinutesBefore` для задач со временем и `LocalTimeOfDay` по умолчанию `09:00` для `all-day`, поддержка повторяющихся экземпляров).

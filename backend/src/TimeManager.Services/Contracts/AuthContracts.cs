@@ -26,6 +26,21 @@ public sealed record UpdateProfileRequest(string DisplayName, string TimeZoneId)
 
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
+public sealed record ChangeEmailRequest(string CurrentPassword, string NewEmail);
+
+public sealed record ConfirmEmailChangeRequest(string Token);
+
+public sealed record SessionMetadata(string? UserAgent, string? IpAddress);
+
+public sealed record SessionResponse(
+    Guid Id,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? LastUsedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    string? UserAgent,
+    string? IpAddress,
+    bool IsCurrent);
+
 public sealed record UserProfileResponse(
     Guid Id,
     string Email,
@@ -33,7 +48,8 @@ public sealed record UserProfileResponse(
     string TimeZoneId,
     bool IsEmailConfirmed,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string? PendingEmail = null);
 
 public sealed record AuthResponse(
     string AccessToken,

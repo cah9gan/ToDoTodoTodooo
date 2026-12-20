@@ -3,7 +3,7 @@
 Последнее обновление: 2026-12-20
 
 ## Текущий статус
-- **Backend (`backend/`):** ✅ v1 + разовый перенос/пропуск повторений + **Этапы 8, 9, 10 (v2)** готовы (миграция `BackendV2`, корзина, фильтры/сортировка, bulk, `reorder` и пер-датовые подзадачи), **`29 / 29` тестов** (`19 / 19` unit, `10 / 10` integration). Следующий шаг — **Этап 11** (MailKit SMTP, смена email, сессии и 15с grace window).
+- **Backend (`backend/`):** ✅ v1 + разовый перенос/пропуск повторений + **Этапы 8, 9, 10, 11 (v2)** готовы (MailKit SMTP + Mailpit, смена email, список/отзыв сессий, 15с grace window), **`30 / 30` тестов** (`19 / 19` unit, `11 / 11` integration). Следующий шаг — **Этап 12** (напоминания Email + Web Push).
 - **Frontend (`frontend/`):** ✅ v1 готов + реализован **полноэкранный недельный календарь с 24-часовой временной шкалой** (`WeekTimelineView`) и **разовым drag-and-drop переносом повторяющихся задач** (шаг 15 мин, Toast + Undo, пропуск и сброс переопределения), **`6 / 6` Vitest-тестов**, чистый `npm run build`. Остальные этапы v2 — по [PLAN.md](./PLAN.md#план-реализации-frontend-v2).
 
 ## Журнал обновлений v2 (планирование и реализация)
@@ -17,7 +17,8 @@
 - [x] **Этап 8 (стабилизация и инфраструктура v2):** SQL-фильтрация в `CalendarService`, `UseForwardedHeaders` в `Program.cs` (loopback + RFC1918 Docker-сети), пересчёт `StartDate` при смене `TimeZoneId`, поддержка `Interval` для `Weekdays`, `/health/live` и `/health/ready`, `ITokenCleanupService` + `TokenCleanupHostedService`, `Security:FrontendBaseUrl`, **Mailpit** (`:1025` SMTP / `:8025` Web UI) в `docker-compose.yml`. Тесты: **`28 / 28`** (`19` unit, `9` integration).
 - [x] **Этап 9 (модель данных v2):** расширены `RefreshToken` и `User`, добавлен `OneTimeTokenPurpose.EmailChange`, созданы сущности и EF-конфигурации `SubtaskOccurrenceOverride`, `TaskReminder`, `PushSubscription`, `ReminderDeliveryLog`, сгенерирована миграция `BackendV2`.
 - [x] **Этап 10 (задачи, корзина, подзадачи v2):** реализованы `DELETE /api/tasks/{id}/permanent`, `DELETE /api/tasks/trash`, фильтры `from`/`to`/`overdueOnly` и сортировка (с семантической сортировкой `priority` через SQL `CASE WHEN`), bulk-операции (`status`, `reschedule`, `delete`), `PUT /api/tasks/{taskId}/subtasks/reorder` и пер-датовые статусы подзадач для повторяющихся задач. Тесты: **`29 / 29`** (`19` unit, `10` integration).
-- [ ] **Этап 11:** MailKit SMTP, смена email, список/отзыв сессий и 15с grace window для `refresh`.
+- [x] **Этап 11 (SMTP, смена email, сессии и grace window):** подключён `MailKit 4.18.1` + `MailKitEmailSender` (переключение `Email:Provider`: `Logging` / `Smtp`, в `docker-compose.yml` настроена отправка в `mailpit`), реализованы `POST /api/profile/change-email`, `POST /api/auth/confirm-email-change`, `GET /api/auth/sessions` (метаданные `UserAgent`/`IpAddress`/`LastUsedAtUtc` + `isCurrent`), `DELETE /api/auth/sessions/{id}`, и 15-секундное grace window при ротации `refresh` (в `IMemoryCache`, без хранения raw-токенов в БД). Тесты: **`30 / 30`** (`19` unit, `11` integration).
+- [ ] **Этап 12:** напоминания (Email + Web Push) и фоновый `ReminderHostedService`.
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)

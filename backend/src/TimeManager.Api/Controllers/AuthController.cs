@@ -32,7 +32,7 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest request, CancellationToken cancellationToken)
     {
-        var response = await _authService.RegisterAsync(request, cancellationToken);
+        var response = await _authService.RegisterAsync(request, BuildSessionMetadata(), cancellationToken);
         return StatusCode(StatusCodes.Status201Created, response);
     }
 
@@ -45,18 +45,18 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest request, CancellationToken cancellationToken)
     {
-        var response = await _authService.LoginAsync(request, cancellationToken);
+        var response = await _authService.LoginAsync(request, BuildSessionMetadata(), cancellationToken);
         return Ok(response);
     }
 
-    /// <summary>Обновление пары JWT Access + Refresh Token (с ротацией refresh-токена).</summary>
+    /// <summary>Обновление пары JWT Access + Refresh Token (с ротацией и 15-секундным grace window).</summary>
     [HttpPost("refresh")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<AuthResponse>> Refresh(RefreshTokenRequest request, CancellationToken cancellationToken)
     {
-        var response = await _authService.RefreshAsync(request, cancellationToken);
+        var response = await _authService.RefreshAsync(request, BuildSessionMetadata(), cancellationToken);
         return Ok(response);
     }
 
@@ -78,6 +78,43 @@ public sealed class AuthController : ControllerBase
     public async Task<IActionResult> LogoutAll(CancellationToken cancellationToken)
     {
         await _authService.LogoutAllAsync(User.GetUserId(), cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Список активных сессий/устройств текущего пользователя.</summary>
+    [HttpGet("sessions")]
+    [Authorize]
+    [ProducesResponseType(typeof(IReadOnlyList<SessionResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<IReadOnlyList<SessionResponse>>> GetSessions(
+        [FromHeader(Name = "X-Refresh-Token")] string? currentRefreshTokenHeader = null,
+        [FromQuery] string? currentRefreshToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        var current = !string.IsNullOrWhiteSpace(currentRefreshTokenHeader) ? currentRefreshTokenHeader : currentRefreshToken;
+        return Ok(await _authService.GetSessionsAsync(User.GetUserId(), current, cancellationToken));
+    }
+
+    /// <summary>Отозвать конкретную активную сессию по её ID.</summary>
+    [HttpDelete("sessions/{id:guid}")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RevokeSession(Guid id, CancellationToken cancellationToken)
+    {
+        await _authService.RevokeSessionAsync(User.GetUserId(), id, cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Подтверждение смены email по одноразовому токену.</summary>
+    [HttpPost("confirm-email-change")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ConfirmEmailChange(ConfirmEmailChangeRequest request, CancellationToken cancellationToken)
+    {
+        await _authService.ConfirmEmailChangeAsync(request, cancellationToken);
         return NoContent();
     }
 
@@ -128,4 +165,8 @@ public sealed class AuthController : ControllerBase
         await _authService.ResetPasswordAsync(request, cancellationToken);
         return NoContent();
     }
+
+    private SessionMetadata BuildSessionMetadata() => new(
+        Request.Headers.UserAgent.ToString(),
+        HttpContext.Connection.RemoteIpAddress?.ToString());
 }

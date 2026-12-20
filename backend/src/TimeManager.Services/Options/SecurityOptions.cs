@@ -9,6 +9,27 @@ public sealed class JwtOptions
     public string SigningKey { get; set; } = string.Empty;
     public int AccessTokenMinutes { get; set; } = 15;
     public int RefreshTokenDays { get; set; } = 30;
+    public int RefreshGraceWindowSeconds { get; set; } = 15;
+}
+
+public sealed class EmailOptions
+{
+    public const string SectionName = "Email";
+
+    public string Provider { get; set; } = "Logging"; // Logging | Smtp
+    public SmtpOptions Smtp { get; set; } = new();
+}
+
+public sealed class SmtpOptions
+{
+    public string Host { get; set; } = "localhost";
+    public int Port { get; set; } = 1025;
+    public string? Username { get; set; }
+    public string? Password { get; set; }
+    public string FromAddress { get; set; } = "noreply@timemanager.local";
+    public string FromName { get; set; } = "TimeManager";
+    public bool UseSsl { get; set; }
+    public bool UseStartTls { get; set; }
 }
 
 public sealed class SecurityOptions

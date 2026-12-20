@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using TimeManager.Data;
 using TimeManager.Domain.Entities;
@@ -13,23 +14,29 @@ namespace TimeManager.Services.Services;
 
 public interface IAuthService
 {
-    Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default);
-    Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default);
-    Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default);
+    Task<AuthResponse> RegisterAsync(RegisterRequest request, SessionMetadata? metadata = null, CancellationToken cancellationToken = default);
+    Task<AuthResponse> LoginAsync(LoginRequest request, SessionMetadata? metadata = null, CancellationToken cancellationToken = default);
+    Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, SessionMetadata? metadata = null, CancellationToken cancellationToken = default);
     Task LogoutAsync(LogoutRequest request, CancellationToken cancellationToken = default);
     Task LogoutAllAsync(Guid userId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<SessionResponse>> GetSessionsAsync(Guid userId, string? currentRefreshToken = null, CancellationToken cancellationToken = default);
+    Task RevokeSessionAsync(Guid userId, Guid sessionId, CancellationToken cancellationToken = default);
     Task VerifyEmailAsync(VerifyEmailRequest request, CancellationToken cancellationToken = default);
     Task ResendVerificationAsync(ResendVerificationRequest request, CancellationToken cancellationToken = default);
+    Task ConfirmEmailChangeAsync(ConfirmEmailChangeRequest request, CancellationToken cancellationToken = default);
     Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default);
     Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken cancellationToken = default);
 }
 
 public sealed class AuthService : IAuthService
 {
+    private sealed record GraceCacheEntry(AuthResponse Response, DateTimeOffset ExpiresAtUtc);
+
     private readonly AppDbContext _db;
     private readonly IPasswordHasher _passwordHasher;
     private readonly ITokenService _tokenService;
     private readonly IEmailSender _emailSender;
+    private readonly IMemoryCache _memoryCache;
     private readonly JwtOptions _jwtOptions;
     private readonly SecurityOptions _securityOptions;
     private readonly TimeProvider _timeProvider;
@@ -39,6 +46,7 @@ public sealed class AuthService : IAuthService
         IPasswordHasher passwordHasher,
         ITokenService tokenService,
         IEmailSender emailSender,
+        IMemoryCache memoryCache,
         IOptions<JwtOptions> jwtOptions,
         IOptions<SecurityOptions> securityOptions,
         TimeProvider timeProvider)
@@ -47,12 +55,16 @@ public sealed class AuthService : IAuthService
         _passwordHasher = passwordHasher;
         _tokenService = tokenService;
         _emailSender = emailSender;
+        _memoryCache = memoryCache;
         _jwtOptions = jwtOptions.Value;
         _securityOptions = securityOptions.Value;
         _timeProvider = timeProvider;
     }
 
-    public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
+    public async Task<AuthResponse> RegisterAsync(
+        RegisterRequest request,
+        SessionMetadata? metadata = null,
+        CancellationToken cancellationToken = default)
     {
         ValidateRegistration(request);
 
@@ -85,14 +97,17 @@ public sealed class AuthService : IAuthService
             nowUtc.AddHours(_securityOptions.EmailVerificationHours),
             nowUtc);
 
-        var authResponse = IssueSession(user, nowUtc);
+        var authResponse = IssueSession(user, nowUtc, metadata);
         await _db.SaveChangesAsync(cancellationToken);
 
         await _emailSender.SendEmailVerificationAsync(user.Email, verificationRawToken, cancellationToken);
         return authResponse;
     }
 
-    public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
+    public async Task<AuthResponse> LoginAsync(
+        LoginRequest request,
+        SessionMetadata? metadata = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
         {
@@ -107,13 +122,16 @@ public sealed class AuthService : IAuthService
         }
 
         var nowUtc = _timeProvider.GetUtcNow();
-        var authResponse = IssueSession(user, nowUtc);
+        var authResponse = IssueSession(user, nowUtc, metadata);
         await _db.SaveChangesAsync(cancellationToken);
 
         return authResponse;
     }
 
-    public async Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
+    public async Task<AuthResponse> RefreshAsync(
+        RefreshTokenRequest request,
+        SessionMetadata? metadata = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
         {
@@ -122,6 +140,7 @@ public sealed class AuthService : IAuthService
 
         var nowUtc = _timeProvider.GetUtcNow();
         var incomingHash = _tokenService.ComputeSha256Hex(request.RefreshToken.Trim());
+        var graceKey = $"refresh-grace:{incomingHash}";
 
         var storedToken = await _db.RefreshTokens
             .Include(t => t.User)
@@ -134,7 +153,17 @@ public sealed class AuthService : IAuthService
 
         if (!storedToken.IsActive(nowUtc))
         {
-            // При повторном использовании уже отозванного токена отзываем все активные сессии пользователя.
+            // Grace window (по умолчанию 15 сек) для параллельных запросов обновления из нескольких вкладок.
+            if (storedToken.RevokedAtUtc is not null &&
+                _jwtOptions.RefreshGraceWindowSeconds > 0 &&
+                _memoryCache.TryGetValue<GraceCacheEntry>(graceKey, out var cached) &&
+                cached is not null &&
+                cached.ExpiresAtUtc >= nowUtc)
+            {
+                return cached.Response;
+            }
+
+            // При повторном использовании уже отозванного токена вне grace window отзываем все активные сессии.
             if (storedToken.RevokedAtUtc is not null)
             {
                 await RevokeAllActiveRefreshTokensAsync(storedToken.UserId, nowUtc, cancellationToken);
@@ -150,24 +179,36 @@ public sealed class AuthService : IAuthService
 
         storedToken.RevokedAtUtc = nowUtc;
         storedToken.ReplacedByTokenHash = newRefreshHash;
+        storedToken.LastUsedAtUtc = nowUtc;
 
         _db.RefreshTokens.Add(new RefreshToken
         {
             UserId = storedToken.UserId,
             TokenHash = newRefreshHash,
             CreatedAtUtc = nowUtc,
-            ExpiresAtUtc = newRefreshExpires
+            LastUsedAtUtc = nowUtc,
+            ExpiresAtUtc = newRefreshExpires,
+            UserAgent = TrimMax(metadata?.UserAgent ?? storedToken.UserAgent, 512),
+            IpAddress = TrimMax(metadata?.IpAddress ?? storedToken.IpAddress, 64)
         });
 
         var accessToken = _tokenService.GenerateAccessToken(storedToken.User, nowUtc);
         await _db.SaveChangesAsync(cancellationToken);
 
-        return new AuthResponse(
+        var response = new AuthResponse(
             accessToken.Token,
             accessToken.ExpiresAtUtc,
             newRawRefreshToken,
             newRefreshExpires,
             MapProfile(storedToken.User));
+
+        if (_jwtOptions.RefreshGraceWindowSeconds > 0)
+        {
+            var ttl = TimeSpan.FromSeconds(_jwtOptions.RefreshGraceWindowSeconds);
+            _memoryCache.Set(graceKey, new GraceCacheEntry(response, nowUtc.Add(ttl)), ttl);
+        }
+
+        return response;
     }
 
     public async Task LogoutAsync(LogoutRequest request, CancellationToken cancellationToken = default)
@@ -190,6 +231,86 @@ public sealed class AuthService : IAuthService
     {
         await RevokeAllActiveRefreshTokensAsync(userId, _timeProvider.GetUtcNow(), cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<SessionResponse>> GetSessionsAsync(
+        Guid userId,
+        string? currentRefreshToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        var nowUtc = _timeProvider.GetUtcNow();
+        var currentHash = string.IsNullOrWhiteSpace(currentRefreshToken)
+            ? null
+            : _tokenService.ComputeSha256Hex(currentRefreshToken.Trim());
+
+        var tokens = await _db.RefreshTokens
+            .AsNoTracking()
+            .Where(t => t.UserId == userId && t.RevokedAtUtc == null && t.ExpiresAtUtc > nowUtc)
+            .OrderByDescending(t => t.LastUsedAtUtc ?? t.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+
+        return tokens
+            .Select(t => new SessionResponse(
+                t.Id,
+                t.CreatedAtUtc,
+                t.LastUsedAtUtc,
+                t.ExpiresAtUtc,
+                t.UserAgent,
+                t.IpAddress,
+                currentHash is not null && string.Equals(t.TokenHash, currentHash, StringComparison.Ordinal)))
+            .ToList();
+    }
+
+    public async Task RevokeSessionAsync(Guid userId, Guid sessionId, CancellationToken cancellationToken = default)
+    {
+        var token = await _db.RefreshTokens
+            .FirstOrDefaultAsync(t => t.Id == sessionId && t.UserId == userId, cancellationToken)
+            ?? throw new NotFoundAppException("Session was not found.");
+
+        if (token.RevokedAtUtc is null)
+        {
+            token.RevokedAtUtc = _timeProvider.GetUtcNow();
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    public async Task ConfirmEmailChangeAsync(ConfirmEmailChangeRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Token))
+        {
+            throw new ValidationAppException("Confirmation token is required.");
+        }
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        var hash = _tokenService.ComputeSha256Hex(request.Token.Trim());
+
+        var token = await _db.OneTimeTokens
+            .Include(t => t.User)
+            .FirstOrDefaultAsync(
+                t => t.TokenHash == hash && t.Purpose == OneTimeTokenPurpose.EmailChange,
+                cancellationToken);
+
+        if (token is null || !token.IsUsable(nowUtc) || string.IsNullOrWhiteSpace(token.User.PendingEmail))
+        {
+            throw new ValidationAppException("Email change token is invalid or expired.");
+        }
+
+        var newEmail = DomainRules.NormalizeEmail(token.User.PendingEmail);
+        var emailTaken = await _db.Users.AnyAsync(u => u.Email == newEmail && u.Id != token.UserId, cancellationToken);
+        if (emailTaken)
+        {
+            throw new ConflictAppException("An account with this email already exists.");
+        }
+
+        var oldEmail = token.User.Email;
+        token.UsedAtUtc = nowUtc;
+        token.User.Email = newEmail;
+        token.User.PendingEmail = null;
+        token.User.IsEmailConfirmed = true;
+        token.User.UpdatedAtUtc = nowUtc;
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await _emailSender.SendEmailChangedNotificationAsync(oldEmail, newEmail, cancellationToken);
     }
 
     public async Task VerifyEmailAsync(VerifyEmailRequest request, CancellationToken cancellationToken = default)
@@ -313,7 +434,8 @@ public sealed class AuthService : IAuthService
         user.TimeZoneId,
         user.IsEmailConfirmed,
         user.CreatedAtUtc,
-        user.UpdatedAtUtc);
+        user.UpdatedAtUtc,
+        user.PendingEmail);
 
     internal static void ValidatePassword(string? password, string fieldName = "password")
     {
@@ -332,7 +454,7 @@ public sealed class AuthService : IAuthService
         }
     }
 
-    private AuthResponse IssueSession(User user, DateTimeOffset nowUtc)
+    private AuthResponse IssueSession(User user, DateTimeOffset nowUtc, SessionMetadata? metadata = null)
     {
         var accessToken = _tokenService.GenerateAccessToken(user, nowUtc);
         var rawRefreshToken = _tokenService.GenerateOpaqueToken();
@@ -344,7 +466,10 @@ public sealed class AuthService : IAuthService
             UserId = user.Id,
             TokenHash = refreshHash,
             CreatedAtUtc = nowUtc,
-            ExpiresAtUtc = refreshExpires
+            LastUsedAtUtc = nowUtc,
+            ExpiresAtUtc = refreshExpires,
+            UserAgent = TrimMax(metadata?.UserAgent, 512),
+            IpAddress = TrimMax(metadata?.IpAddress, 64)
         });
 
         return new AuthResponse(
@@ -353,6 +478,17 @@ public sealed class AuthService : IAuthService
             rawRefreshToken,
             refreshExpires,
             MapProfile(user));
+    }
+
+    private static string? TrimMax(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
     private string CreateOneTimeToken(User user, OneTimeTokenPurpose purpose, DateTimeOffset expiresAtUtc, DateTimeOffset nowUtc)

@@ -52,6 +52,16 @@ public sealed class ProfileController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Запросить смену email (проверяет текущий пароль и отправляет токен на новый email).</summary>
+    [HttpPost("change-email")]
+    [ProducesResponseType(typeof(UserProfileResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<UserProfileResponse>> ChangeEmail(ChangeEmailRequest request, CancellationToken cancellationToken)
+    {
+        return Ok(await _profileService.RequestEmailChangeAsync(User.GetUserId(), request, cancellationToken));
+    }
+
     /// <summary>Жёсткое удаление аккаунта и всех связанных данных пользователя.</summary>
     [HttpDelete]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

@@ -16,6 +16,9 @@ public sealed class FakeEmailSender : IEmailSender
 {
     public ConcurrentDictionary<string, string> VerificationTokens { get; } = new(StringComparer.OrdinalIgnoreCase);
     public ConcurrentDictionary<string, string> PasswordResetTokens { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentDictionary<string, string> EmailChangeTokens { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentQueue<(string OldEmail, string NewEmail)> EmailChangedNotifications { get; } = new();
+    public ConcurrentQueue<(string Email, string Subject, string Body)> ReminderEmails { get; } = new();
 
     public Task SendEmailVerificationAsync(string email, string rawToken, CancellationToken cancellationToken = default)
     {
@@ -26,6 +29,24 @@ public sealed class FakeEmailSender : IEmailSender
     public Task SendPasswordResetAsync(string email, string rawToken, CancellationToken cancellationToken = default)
     {
         PasswordResetTokens[email] = rawToken;
+        return Task.CompletedTask;
+    }
+
+    public Task SendEmailChangeVerificationAsync(string newEmail, string rawToken, CancellationToken cancellationToken = default)
+    {
+        EmailChangeTokens[newEmail] = rawToken;
+        return Task.CompletedTask;
+    }
+
+    public Task SendEmailChangedNotificationAsync(string oldEmail, string newEmail, CancellationToken cancellationToken = default)
+    {
+        EmailChangedNotifications.Enqueue((oldEmail, newEmail));
+        return Task.CompletedTask;
+    }
+
+    public Task SendReminderEmailAsync(string email, string subject, string bodyText, CancellationToken cancellationToken = default)
+    {
+        ReminderEmails.Enqueue((email, subject, bodyText));
         return Task.CompletedTask;
     }
 }

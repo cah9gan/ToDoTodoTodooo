@@ -76,7 +76,7 @@ public sealed class EndToEndAndSecurityTests
         var verifyReuseResp = await anonClient.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequest(verifyToken), JsonOptions);
         Assert.Equal(HttpStatusCode.BadRequest, verifyReuseResp.StatusCode);
 
-        // 3. Refresh token rotation
+        // 3. Refresh token rotation + grace window (15s) + reuse revocation after grace window
         var oldRefresh = auth.RefreshToken;
         var refreshResp = await anonClient.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(oldRefresh), JsonOptions);
         Assert.Equal(HttpStatusCode.OK, refreshResp.StatusCode);
@@ -84,6 +84,15 @@ public sealed class EndToEndAndSecurityTests
         Assert.NotNull(refreshed);
         Assert.NotEqual(oldRefresh, refreshed.RefreshToken);
 
+        // Concurrent refresh within 15s grace window returns the same rotated pair
+        factory.Clock.SetUtcNow(factory.Clock.GetUtcNow().AddSeconds(5));
+        var graceResp = await anonClient.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(oldRefresh), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, graceResp.StatusCode);
+        var graceRefreshed = await graceResp.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.Equal(refreshed.RefreshToken, graceRefreshed!.RefreshToken);
+
+        // Reuse AFTER grace window expires must return 401 and revoke all sessions
+        factory.Clock.SetUtcNow(factory.Clock.GetUtcNow().AddSeconds(20));
         var oldRefreshReuse = await anonClient.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(oldRefresh), JsonOptions);
         Assert.Equal(HttpStatusCode.Unauthorized, oldRefreshReuse.StatusCode);
 
@@ -682,5 +691,60 @@ public sealed class EndToEndAndSecurityTests
 
         var emptyTrash = await client.GetFromJsonAsync<IReadOnlyList<TaskItemResponse>>("/api/tasks/trash", JsonOptions);
         Assert.Empty(emptyTrash!);
+    }
+
+    [Fact]
+    public async Task Stage11_SessionsManagementAndEmailChangeFlow()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anon = factory.CreateClient();
+        anon.DefaultRequestHeaders.UserAgent.ParseAdd("TestBrowser/1.0");
+
+        var session1 = await RegisterUserAsync(anon, "oldmail@test.com");
+        var session2 = await (await anon.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequest("oldmail@test.com", "StrongPassword123!"),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.NotNull(session2);
+
+        // 1. Sessions list marks current session and captures User-Agent
+        var client = CreateAuthorizedClient(factory, session2.AccessToken);
+        client.DefaultRequestHeaders.Add("X-Refresh-Token", session2.RefreshToken);
+        var sessions = await client.GetFromJsonAsync<IReadOnlyList<SessionResponse>>("/api/auth/sessions", JsonOptions);
+        Assert.NotNull(sessions);
+        Assert.Equal(2, sessions.Count);
+        Assert.Single(sessions, s => s.IsCurrent);
+        Assert.All(sessions, s => Assert.Contains("TestBrowser", s.UserAgent));
+
+        // Revoke only the other session
+        var otherSession = sessions.Single(s => !s.IsCurrent);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/auth/sessions/{otherSession.Id}")).StatusCode);
+
+        // Advance past grace window and confirm session1 is dead while session2 is still alive
+        factory.Clock.SetUtcNow(factory.Clock.GetUtcNow().AddSeconds(20));
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anon.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(session1.RefreshToken), JsonOptions)).StatusCode);
+
+        // 2. Email change requires current password, stores PendingEmail, sends token to new email & notifies old email
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync("/api/profile/change-email", new ChangeEmailRequest("WrongPass!", "newmail@test.com"), JsonOptions)).StatusCode);
+
+        var changeResp = await client.PostAsJsonAsync(
+            "/api/profile/change-email",
+            new ChangeEmailRequest("StrongPassword123!", "newmail@test.com"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, changeResp.StatusCode);
+        var pendingProfile = (await changeResp.Content.ReadFromJsonAsync<UserProfileResponse>(JsonOptions))!;
+        Assert.Equal("newmail@test.com", pendingProfile.PendingEmail);
+
+        var changeToken = factory.EmailSender.EmailChangeTokens["newmail@test.com"];
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await anon.PostAsJsonAsync("/api/auth/confirm-email-change", new ConfirmEmailChangeRequest(changeToken), JsonOptions)).StatusCode);
+
+        var updatedProfile = await client.GetFromJsonAsync<UserProfileResponse>("/api/profile", JsonOptions);
+        Assert.Equal("newmail@test.com", updatedProfile!.Email);
+        Assert.Null(updatedProfile.PendingEmail);
+        Assert.True(updatedProfile.IsEmailConfirmed);
+        Assert.Contains(factory.EmailSender.EmailChangedNotifications, n => n.OldEmail == "oldmail@test.com" && n.NewEmail == "newmail@test.com");
     }
 }
