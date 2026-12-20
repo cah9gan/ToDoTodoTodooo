@@ -1,13 +1,20 @@
-@baseUrl = http://localhost:5000
+@baseUrl = http://localhost:8080
 @accessToken = REPLACE_WITH_ACCESS_TOKEN
 @refreshToken = REPLACE_WITH_REFRESH_TOKEN
 @categoryId = REPLACE_WITH_CATEGORY_ID
 @taskId = REPLACE_WITH_TASK_ID
+@sessionId = REPLACE_WITH_SESSION_ID
+@reminderId = REPLACE_WITH_REMINDER_ID
+@feedToken = REPLACE_WITH_FEED_TOKEN
 
-### Health check
+### Health checks (liveness & readiness)
 GET {{baseUrl}}/health
+###
+GET {{baseUrl}}/health/live
+###
+GET {{baseUrl}}/health/ready
 
-### 1. Register
+### 1. Register (sends email verification to Mailpit at http://localhost:8025)
 POST {{baseUrl}}/api/auth/register
 Content-Type: application/json
 
@@ -27,7 +34,7 @@ Content-Type: application/json
   "password": "StrongPassword123!"
 }
 
-### 3. Refresh tokens
+### 3. Refresh tokens (with 15s grace window for concurrent tabs)
 POST {{baseUrl}}/api/auth/refresh
 Content-Type: application/json
 
@@ -35,11 +42,30 @@ Content-Type: application/json
   "refreshToken": "{{refreshToken}}"
 }
 
-### 4. Profile
+### 4. Active sessions & revoke single session
+GET {{baseUrl}}/api/auth/sessions
+Authorization: Bearer {{accessToken}}
+X-Refresh-Token: {{refreshToken}}
+
+###
+DELETE {{baseUrl}}/api/auth/sessions/{{sessionId}}
+Authorization: Bearer {{accessToken}}
+
+### 5. Profile & email change
 GET {{baseUrl}}/api/profile
 Authorization: Bearer {{accessToken}}
 
-### 5. Create category
+###
+POST {{baseUrl}}/api/profile/change-email
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "currentPassword": "StrongPassword123!",
+  "newEmail": "alice.new@example.com"
+}
+
+### 6. Create category
 POST {{baseUrl}}/api/categories
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
@@ -49,7 +75,7 @@ Content-Type: application/json
   "colorHex": "#3B82F6"
 }
 
-### 6. Create timed task with subtasks and recurrence
+### 7. Create recurring timed task
 POST {{baseUrl}}/api/tasks
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
@@ -74,48 +100,69 @@ Content-Type: application/json
   ]
 }
 
-### 7. Today tab (with virtual overdue carry-over)
-GET {{baseUrl}}/api/today
+### 8. Tasks list with v2 filters & sorting
+GET {{baseUrl}}/api/tasks?from=2026-12-01&to=2026-12-31&sortBy=priority&sortDir=desc
 Authorization: Bearer {{accessToken}}
 
-### 8. Calendar range
+### 9. Today & Calendar range
+GET {{baseUrl}}/api/today
+Authorization: Bearer {{accessToken}}
+###
 GET {{baseUrl}}/api/calendar?from=2026-12-01&to=2026-12-31
 Authorization: Bearer {{accessToken}}
 
-### 9. Change status for single recurring occurrence
-PATCH {{baseUrl}}/api/tasks/{{taskId}}/status
+### 10. Single-occurrence reschedule / skip / reset (series unchanged)
+PUT {{baseUrl}}/api/tasks/{{taskId}}/occurrences/2026-12-21
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
 {
-  "status": "Completed",
-  "occurrenceDate": "2026-12-21"
+  "rescheduledStartDate": "2026-12-23",
+  "rescheduledStartAtUtc": "2026-12-23T14:00:00Z",
+  "rescheduledEndAtUtc": "2026-12-23T14:30:00Z"
 }
-
-### 10. Soft delete task
-DELETE {{baseUrl}}/api/tasks/{{taskId}}
+###
+DELETE {{baseUrl}}/api/tasks/{{taskId}}/occurrences/2026-12-21
 Authorization: Bearer {{accessToken}}
 
-### 11. View trash
-GET {{baseUrl}}/api/tasks/trash
+### 11. Reminders (Email / WebPush)
+POST {{baseUrl}}/api/tasks/{{taskId}}/reminders
 Authorization: Bearer {{accessToken}}
-
-### 12. Restore task
-POST {{baseUrl}}/api/tasks/{{taskId}}/restore
-Authorization: Bearer {{accessToken}}
-
-### 13. Forgot password (token logged in dev console)
-POST {{baseUrl}}/api/auth/forgot-password
 Content-Type: application/json
 
 {
-  "email": "alice@example.com"
+  "channel": "Email",
+  "offsetMinutesBefore": 15,
+  "isEnabled": true
 }
+###
+DELETE {{baseUrl}}/api/tasks/{{taskId}}/reminders/{{reminderId}}
+Authorization: Bearer {{accessToken}}
 
-### 14. Logout
-POST {{baseUrl}}/api/auth/logout
-Content-Type: application/json
+### 12. Web Push VAPID public key
+GET {{baseUrl}}/api/push-subscriptions/public-key
+Authorization: Bearer {{accessToken}}
 
-{
-  "refreshToken": "{{refreshToken}}"
-}
+### 13. Stats (last 30 days by default)
+GET {{baseUrl}}/api/stats?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{accessToken}}
+
+### 14. Export JSON backup & ICS
+GET {{baseUrl}}/api/export/json
+Authorization: Bearer {{accessToken}}
+###
+GET {{baseUrl}}/api/export/ics?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{accessToken}}
+
+### 15. Webcal feed token issue & public fetch
+POST {{baseUrl}}/api/calendar/feed-token
+Authorization: Bearer {{accessToken}}
+###
+GET {{baseUrl}}/api/calendar/feed/{{feedToken}}.ics
+
+### 16. Trash: permanent delete / purge all
+DELETE {{baseUrl}}/api/tasks/{{taskId}}/permanent
+Authorization: Bearer {{accessToken}}
+###
+DELETE {{baseUrl}}/api/tasks/trash
+Authorization: Bearer {{accessToken}}

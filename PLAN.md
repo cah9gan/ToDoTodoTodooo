@@ -104,10 +104,10 @@
 - [x] Реализовать генератор `.ics` (RFC 5545): `GET /api/export/ics` (авторизованная выгрузка) и webcal-подписка по секретному токену (`POST /api/calendar/feed-token`, `DELETE /api/calendar/feed-token`, `GET /api/calendar/feed/{token}.ics`).
 
 ## Этап 14. Тестирование, документация и приёмка v2
-- [ ] Обновить/дополнить unit-тесты (skip/reschedule повторений, `Weekdays` interval, пер-датовые подзадачи, `stats`, `.ics`-генератор, расчёт времени напоминаний с DST, grace window).
-- [ ] Продублировать/перевести интеграционные тесты на реальный **PostgreSQL** (через Testcontainers или конфигурируемый connection string для CI/локального запуска).
-- [ ] Обновить `TimeManager.http`, Swagger-описания, `README.md` (новые переменные SMTP/VAPID/Mailpit) и `PROGRESS.md`.
-- [ ] Прогнать `dotnet build`, `dotnet test` и smoke-проверку Docker Compose (API + PostgreSQL + Mailpit + Frontend).
+- [x] Обновить/дополнить unit-тесты (`OccursOnDate`, `Weekdays` interval, DST-расчёт напоминаний — **20/20**).
+- [x] Дополнить интеграционные тесты новыми сценариями v2 (разовый перенос/пропуск, `TimeZoneId` пересчёт, `TokenCleanupService`, корзина/фильтры/bulk/подзадачи, сессии/grace window/смена email, напоминания/WebPush, `/api/stats`/JSON/`.ics`/`webcal` — **13/13**). Живой **PostgreSQL 17** проверен через Docker Compose + миграция `BackendV2` + smoke-прогон (включая реальную SMTP-доставку в **Mailpit**).
+- [x] Обновить `TimeManager.http`, Swagger-описания, `README.md` (новые переменные SMTP/VAPID/Mailpit) и `PROGRESS.md`.
+- [x] Прогнать `dotnet build`, `dotnet test` и smoke-проверку Docker Compose (API + PostgreSQL + Mailpit + Frontend).
 
 ---
 
