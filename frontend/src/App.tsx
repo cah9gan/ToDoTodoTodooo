@@ -10,6 +10,8 @@ import { AuthPage } from './pages/AuthPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { StatsPage } from './pages/StatsPage';
+import { TasksPage } from './pages/TasksPage';
 import { TodayPage } from './pages/TodayPage';
 import { TokenActionPage } from './pages/TokenActionPage';
 import { TrashPage } from './pages/TrashPage';
@@ -59,6 +61,8 @@ function ProtectedApp() {
   const handleSaved = () => {
     void queryClient.invalidateQueries({ queryKey: ['today'] });
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+    void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    void queryClient.invalidateQueries({ queryKey: ['stats'] });
     void queryClient.invalidateQueries({ queryKey: ['trash'] });
   };
 
@@ -78,6 +82,18 @@ function ProtectedApp() {
               <CalendarPage categories={categories} onCreateTask={openCreate} onEditTask={openEdit} />
             }
           />
+          <Route
+            path="/tasks"
+            element={
+              <TasksPage
+                categories={categories}
+                timeZoneId={user.timeZoneId}
+                onCreateTask={() => openCreate()}
+                onEditTask={openEdit}
+              />
+            }
+          />
+          <Route path="/stats" element={<StatsPage />} />
           <Route path="/categories" element={<CategoriesPage categories={categories} />} />
           <Route path="/trash" element={<TrashPage />} />
           <Route path="/profile" element={<ProfilePage />} />
