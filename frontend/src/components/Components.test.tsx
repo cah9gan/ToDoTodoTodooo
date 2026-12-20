@@ -159,4 +159,58 @@ describe('WeekTimelineView', () => {
     fireEvent.click(skipBtn);
     expect(onSkip).toHaveBeenCalledWith(movedItem);
   });
+
+  it('shows hover slot preview, supports drag-to-select time range, and cancels on Escape', () => {
+    const dates = [
+      '2026-12-21',
+      '2026-12-22',
+      '2026-12-23',
+      '2026-12-24',
+      '2026-12-25',
+      '2026-12-26',
+      '2026-12-27',
+    ];
+    const onCreateTask = vi.fn();
+
+    wrap(
+      <WeekTimelineView
+        dates={dates}
+        todayIso="2026-12-21"
+        timeZoneId="UTC"
+        itemsByDate={new Map()}
+        onCreateTask={onCreateTask}
+        onEditTask={vi.fn()}
+        onMoveToSlot={vi.fn()}
+        onMoveAllDay={vi.fn()}
+        onResetOccurrence={vi.fn()}
+        onSkipOccurrence={vi.fn()}
+        onSelectDay={vi.fn()}
+      />,
+    );
+
+    const col = screen.getByTestId('day-column-2026-12-22');
+    Object.defineProperty(col, 'getBoundingClientRect', {
+      value: () => ({ top: 0, left: 0, right: 150, bottom: 1536, width: 150, height: 1536 }),
+    });
+
+    // Hover at 10:00 (HOUR_HEIGHT = 64 -> 640px)
+    fireEvent.mouseMove(col, { clientY: 640 });
+    expect(screen.getByTestId('hover-slot-preview')).toHaveTextContent('10:00 – 10:30');
+
+    // Drag-to-select from 10:00 (640px) to 12:00 (768px) -> endMin = 12:15 (snapped 15m slot inclusive)
+    fireEvent.mouseDown(col, { button: 0, clientY: 640 });
+    fireEvent.mouseMove(window, { clientY: 768 });
+    expect(screen.getByTestId('selection-range-preview')).toHaveTextContent('10:00 – 12:15');
+
+    // Escape cancels without creating a task
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('selection-range-preview')).not.toBeInTheDocument();
+    expect(onCreateTask).not.toHaveBeenCalled();
+
+    // Drag-to-select again and release mouse to open TaskModal with start & end times
+    fireEvent.mouseDown(col, { button: 0, clientY: 640 });
+    fireEvent.mouseMove(window, { clientY: 768 });
+    fireEvent.mouseUp(window);
+    expect(onCreateTask).toHaveBeenCalledWith('2026-12-22', '10:00', '12:15');
+  });
 });

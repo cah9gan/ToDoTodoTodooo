@@ -27,7 +27,7 @@ type CalendarViewMode = 'month' | 'week' | 'day';
 
 interface CalendarPageProps {
   categories: Category[];
-  onCreateTask: (date: string, startTime?: string) => void;
+  onCreateTask: (date: string, startTime?: string, endTime?: string) => void;
   onEditTask: (taskId: string) => void;
 }
 
@@ -456,7 +456,7 @@ export function CalendarPage({ categories, onCreateTask, onEditTask }: CalendarP
           todayIso={todayIso}
           timeZoneId={timeZoneId}
           itemsByDate={itemsByDate}
-          onCreateTask={(dateIso, startTimeHm) => onCreateTask(dateIso, startTimeHm)}
+          onCreateTask={(dateIso, startTimeHm, endTimeHm) => onCreateTask(dateIso, startTimeHm, endTimeHm)}
           onEditTask={onEditTask}
           onMoveToSlot={(item, targetDateIso, targetStartMinutes) =>
             void moveOccurrenceOrTask(item, targetDateIso, targetStartMinutes)

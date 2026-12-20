@@ -4,7 +4,7 @@
 
 ## Текущий статус
 - **Backend (`backend/`):** ✅ **v1 + v2 полностью реализованы (Этапы 8–14)**, **`33 / 33` тестов** (`20 / 20` unit, `13 / 13` integration).
-- **Frontend (`frontend/`):** ✅ **v1 + v2 полностью реализованы (Этапы 15–19)**, **`10 / 10` Vitest + React Testing Library тестов**, чистый `npm run build`, настроен **Playwright** (`e2e/app.spec.ts`).
+- **Frontend (`frontend/`):** ✅ **v1 + v2 полностью реализованы (Этапы 15–20)**, **`11 / 11` Vitest + React Testing Library тестов**, чистый `npm run build`, настроен **Playwright** (`e2e/app.spec.ts`).
 - **Docker Compose:** ✅ Все 4 контейнера запущены (`postgres` 17 `healthy`, `mailpit` `healthy` на `:8025`, `api` на `:8080`, `frontend` на `:3000`). Живая проверка: `UI=200`, `MANIFEST=200`, `SW=200`, `MAILPIT=200`, `HEALTH_READY=ready/ok`.
 
 ## Журнал обновлений v2 (планирование и реализация)
@@ -27,7 +27,7 @@
 - [x] **Этап 17 (`86005da`):** страницы **`/tasks`** (фильтры `from`/`to`/`overdueOnly`, сортировка, пагинация, bulk-операции) и **`/stats`** (KPI + графики **Recharts** с light/dark темой).
 - [x] **Этап 18 (`2bd3326`):** `ProfilePage` (активные сессии, смена email, Web Push подписки, экспорт JSON/`.ics`, `webcal`-подписка), PWA `manifest.json` и Service Worker `sw.js`.
 - [x] **Этап 19 (тестирование и приёмка Frontend v2):** подключены **React Testing Library** + `jsdom` (**`10 / 10`** Vitest-тестов), добавлен **Playwright** конфиг и E2E-сценарий (`e2e/app.spec.ts`), пересобран контейнер `frontend` в Docker Compose (`UI=200`, `MANIFEST=200`, `SW=200`, `MAILPIT=200`, `HEALTH_READY=ready/ok`).
-- [ ] **Этап 20 (бэклог Frontend):** подсветка временного слота при наведении и `drag-to-select` выделение диапазона времени в `WeekTimelineView` с передачей `defaultStartTime` / `defaultEndTime` в `TaskModal`.
+- [x] **Этап 20 (подсветка слотов и `drag-to-select` в `WeekTimelineView`):** при наведении курсора показывается подсвеченный 30-минутный блок (шаг 15 мин), зажатие и протягивание выделяет произвольный диапазон `start – end` (отмена по `Escape`), передаётся в `TaskModal` (`defaultStartTime` + `defaultEndTime`). Тесты: **`11 / 11`**, `frontend` пересобран в Docker Compose (`:3000`).
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)

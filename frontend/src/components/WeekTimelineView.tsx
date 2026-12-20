@@ -22,7 +22,7 @@ interface WeekTimelineViewProps {
   todayIso: string;
   timeZoneId: string;
   itemsByDate: Map<string, CalendarTaskItem[]>;
-  onCreateTask: (dateIso: string, startTimeHm?: string) => void;
+  onCreateTask: (dateIso: string, startTimeHm?: string, endTimeHm?: string) => void;
   onEditTask: (taskId: string) => void;
   onMoveToSlot: (item: CalendarTaskItem, targetDateIso: string, targetStartMinutes: number) => void;
   onMoveAllDay: (item: CalendarTaskItem, targetDateIso: string) => void;
@@ -50,6 +50,18 @@ interface HoverPreview {
   startMin: number;
   durationMin: number;
   color: string;
+}
+
+interface HoverSlot {
+  dateIso: string;
+  startMin: number;
+}
+
+interface SelectionState {
+  dateIso: string;
+  anchorMin: number;
+  currentMin: number;
+  columnEl: HTMLDivElement;
 }
 
 function getDurationMinutes(item: CalendarTaskItem): number {
@@ -141,8 +153,62 @@ export function WeekTimelineView({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
+  const [hoverSlot, setHoverSlot] = useState<HoverSlot | null>(null);
+  const [selection, setSelection] = useState<SelectionState | null>(null);
+  const selectionRef = useRef<SelectionState | null>(null);
   const [allDayDragOverDate, setAllDayDragOverDate] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => new Date());
+
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
+
+  // Global mousemove / mouseup / Escape listeners for smooth drag-to-select time ranges.
+  useEffect(() => {
+    if (!selection) return;
+
+    const getMinutesFromClientY = (clientY: number, el: HTMLDivElement) => {
+      const rect = el.getBoundingClientRect();
+      const relativeY = Math.max(0, Math.min(TOTAL_GRID_HEIGHT - 1, clientY - rect.top));
+      return snapMinutes((relativeY / HOUR_HEIGHT) * 60, SNAP_STEP);
+    };
+
+    const handleMouseMove = (e: globalThis.MouseEvent) => {
+      const current = selectionRef.current;
+      if (!current) return;
+      const nextMin = getMinutesFromClientY(e.clientY, current.columnEl);
+      setSelection((prev) => (prev && prev.currentMin !== nextMin ? { ...prev, currentMin: nextMin } : prev));
+    };
+
+    const handleMouseUp = () => {
+      const current = selectionRef.current;
+      setSelection(null);
+      if (!current) return;
+
+      const isDrag = current.anchorMin !== current.currentMin;
+      const startMin = Math.min(current.anchorMin, current.currentMin);
+      const endMin = isDrag
+        ? Math.min(24 * 60 - 1, Math.max(current.anchorMin, current.currentMin) + SNAP_STEP)
+        : Math.min(24 * 60 - 1, startMin + 60);
+
+      onCreateTask(current.dateIso, formatMinutesHm(startMin), formatMinutesHm(endMin));
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelection(null);
+      }
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selection !== null, onCreateTask]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live current-time indicator updated once per minute.
   useEffect(() => {
@@ -187,6 +253,8 @@ export function WeekTimelineView({
   );
 
   const handleTimedDragStart = (e: DragEvent<HTMLDivElement>, item: CalendarTaskItem) => {
+    setHoverSlot(null);
+    setSelection(null);
     const rect = e.currentTarget.getBoundingClientRect();
     const grabOffsetPx = Math.max(0, e.clientY - rect.top);
     const grabOffsetMinutes = (grabOffsetPx / HOUR_HEIGHT) * 60;
@@ -299,11 +367,26 @@ export function WeekTimelineView({
     onMoveAllDay(item, dateIso);
   };
 
-  const handleEmptySlotClick = (e: MouseEvent<HTMLDivElement>, dateIso: string) => {
+  const handleColumnMouseMove = (e: MouseEvent<HTMLDivElement>, dateIso: string) => {
+    if (dragState || selection) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const clickMinutes = ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
-    const snapped = snapMinutes(clickMinutes, 30);
-    onCreateTask(dateIso, formatMinutesHm(snapped));
+    const rawMinutes = Math.max(0, Math.min(24 * 60 - 1, ((e.clientY - rect.top) / HOUR_HEIGHT) * 60));
+    const snapped = snapMinutes(rawMinutes, SNAP_STEP);
+    setHoverSlot((prev) =>
+      prev && prev.dateIso === dateIso && prev.startMin === snapped ? prev : { dateIso, startMin: snapped },
+    );
+  };
+
+  const handleColumnMouseDown = (e: MouseEvent<HTMLDivElement>, dateIso: string) => {
+    if (e.button !== 0 || dragState) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-event-card="true"]') || target.closest('button')) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rawMinutes = Math.max(0, Math.min(24 * 60 - 1, ((e.clientY - rect.top) / HOUR_HEIGHT) * 60));
+    const anchorMin = snapMinutes(rawMinutes, SNAP_STEP);
+    setHoverSlot(null);
+    setSelection({ dateIso, anchorMin, currentMin: anchorMin, columnEl: e.currentTarget });
   };
 
   return (
@@ -476,7 +559,12 @@ export function WeekTimelineView({
                 return (
                   <div
                     key={dateIso}
-                    onClick={(e) => handleEmptySlotClick(e, dateIso)}
+                    data-testid={`day-column-${dateIso}`}
+                    onMouseMove={(e) => handleColumnMouseMove(e, dateIso)}
+                    onMouseLeave={() =>
+                      setHoverSlot((prev) => (prev?.dateIso === dateIso ? null : prev))
+                    }
+                    onMouseDown={(e) => handleColumnMouseDown(e, dateIso)}
                     onDragOver={(e) => handleDayDragOver(e, dateIso)}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -484,7 +572,7 @@ export function WeekTimelineView({
                       }
                     }}
                     onDrop={(e) => handleDayDrop(e, dateIso)}
-                    className={`relative border-r border-[var(--border)] last:border-r-0 select-none ${
+                    className={`relative border-r border-[var(--border)] last:border-r-0 select-none cursor-crosshair ${
                       isToday ? 'bg-[var(--accent-soft)]/25' : ''
                     } ${isHoveringDay ? 'bg-[var(--accent-soft)]/45' : ''}`}
                     style={{ height: `${TOTAL_GRID_HEIGHT}px` }}
@@ -513,6 +601,46 @@ export function WeekTimelineView({
                         <div className="h-[2px] flex-1 bg-[var(--danger)]" />
                       </div>
                     )}
+
+                    {/* Hover Slot Preview (before dragging / clicking) */}
+                    {!dragState && !selection && hoverSlot?.dateIso === dateIso && (
+                      <div
+                        data-testid="hover-slot-preview"
+                        className="pointer-events-none absolute inset-x-1 z-[5] flex items-center justify-between rounded-lg border border-dashed border-[var(--accent)]/65 bg-[var(--accent-soft)]/70 px-2 text-[11px] font-medium text-[var(--accent)] transition-opacity"
+                        style={{
+                          top: `${(hoverSlot.startMin / 60) * HOUR_HEIGHT}px`,
+                          height: `${Math.max(24, (30 / 60) * HOUR_HEIGHT)}px`,
+                        }}
+                      >
+                        <span className="tabular-nums">
+                          {formatMinutesHm(hoverSlot.startMin)} –{' '}
+                          {formatMinutesHm(Math.min(24 * 60 - 1, hoverSlot.startMin + 30))}
+                        </span>
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                      </div>
+                    )}
+
+                    {/* Active Drag-to-Select Range Highlight */}
+                    {selection?.dateIso === dateIso && (() => {
+                      const selStart = Math.min(selection.anchorMin, selection.currentMin);
+                      const selEnd = Math.min(24 * 60, Math.max(selection.anchorMin, selection.currentMin) + SNAP_STEP);
+                      const isSingleSlot = selEnd - selStart <= SNAP_STEP;
+                      const displayEnd = isSingleSlot ? Math.min(24 * 60 - 1, selStart + 60) : Math.min(24 * 60 - 1, selEnd);
+                      return (
+                        <div
+                          data-testid="selection-range-preview"
+                          className="pointer-events-none absolute inset-x-1 z-30 flex items-start rounded-lg border-2 border-[var(--accent)] bg-[var(--accent)]/20 px-2 py-1 text-[11px] font-semibold text-[var(--accent)] shadow-sm"
+                          style={{
+                            top: `${(selStart / 60) * HOUR_HEIGHT}px`,
+                            height: `${Math.max(24, ((displayEnd - selStart) / 60) * HOUR_HEIGHT)}px`,
+                          }}
+                        >
+                          <span className="tabular-nums">
+                            {formatMinutesHm(selStart)} – {formatMinutesHm(displayEnd)}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {/* Drop Preview Ghost */}
                     {isHoveringDay && hoverPreview && (
@@ -548,7 +676,10 @@ export function WeekTimelineView({
                       return (
                         <div
                           key={`${item.taskId}-${item.originalDate ?? item.occurrenceDate}`}
+                          data-event-card="true"
                           draggable
+                          onMouseEnter={() => setHoverSlot(null)}
+                          onMouseDown={(e) => e.stopPropagation()}
                           onDragStart={(e) => handleTimedDragStart(e, item)}
                           onDragEnd={handleDragEnd}
                           onClick={(e) => {
