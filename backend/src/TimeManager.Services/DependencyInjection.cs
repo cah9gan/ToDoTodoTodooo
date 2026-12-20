@@ -16,9 +16,12 @@ public static class DependencyInjection
         services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.SectionName));
         services.Configure<SecurityOptions>(configuration.GetSection(SecurityOptions.SectionName));
         services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.SectionName));
+        services.Configure<WebPushOptions>(configuration.GetSection(WebPushOptions.SectionName));
+        services.Configure<ReminderOptions>(configuration.GetSection(ReminderOptions.SectionName));
 
         services.AddSingleton<IPasswordHasher, Argon2idPasswordHasher>();
         services.AddSingleton<ITokenService, TokenService>();
+        services.AddScoped<IWebPushSender, WebPushSender>();
 
         var emailProvider = configuration["Email:Provider"];
         if (string.Equals(emailProvider, "Smtp", StringComparison.OrdinalIgnoreCase))
@@ -37,6 +40,9 @@ public static class DependencyInjection
         services.AddScoped<ISubtaskService, SubtaskService>();
         services.AddScoped<ICalendarService, CalendarService>();
         services.AddScoped<ITokenCleanupService, TokenCleanupService>();
+        services.AddScoped<IReminderService, ReminderService>();
+        services.AddScoped<IPushSubscriptionService, PushSubscriptionService>();
+        services.AddScoped<IReminderDispatcher, ReminderDispatcher>();
 
         return services;
     }

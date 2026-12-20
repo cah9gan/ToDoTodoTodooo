@@ -32,6 +32,24 @@ public sealed class SmtpOptions
     public bool UseStartTls { get; set; }
 }
 
+public sealed class WebPushOptions
+{
+    public const string SectionName = "WebPush";
+
+    public string PublicKey { get; set; } = string.Empty;
+    public string PrivateKey { get; set; } = string.Empty;
+    public string Subject { get; set; } = "mailto:noreply@timemanager.local";
+}
+
+public sealed class ReminderOptions
+{
+    public const string SectionName = "Reminders";
+
+    public bool Disabled { get; set; }
+    public int PollIntervalSeconds { get; set; } = 60;
+    public int LookbackMinutes { get; set; } = 15;
+}
+
 public sealed class SecurityOptions
 {
     public const string SectionName = "Security";

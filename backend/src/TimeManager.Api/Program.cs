@@ -133,6 +133,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 builder.Services.AddHostedService<TokenCleanupHostedService>();
+builder.Services.AddHostedService<ReminderHostedService>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>

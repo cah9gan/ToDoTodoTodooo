@@ -51,6 +51,23 @@ public sealed class FakeEmailSender : IEmailSender
     }
 }
 
+public sealed class FakeWebPushSender : IWebPushSender
+{
+    public ConcurrentQueue<(string Endpoint, string Payload)> Sent { get; } = new();
+    public ConcurrentDictionary<string, bool> ExpiredEndpoints { get; } = new(StringComparer.Ordinal);
+
+    public Task<WebPushSendResult> SendAsync(TimeManager.Domain.Entities.PushSubscription subscription, string payloadJson, CancellationToken cancellationToken = default)
+    {
+        if (ExpiredEndpoints.ContainsKey(subscription.Endpoint))
+        {
+            return Task.FromResult(new WebPushSendResult(false, true, "410 Gone"));
+        }
+
+        Sent.Enqueue((subscription.Endpoint, payloadJson));
+        return Task.FromResult(new WebPushSendResult(true, false));
+    }
+}
+
 public sealed class MutableTimeProvider : TimeProvider
 {
     private DateTimeOffset _utcNow;
@@ -71,6 +88,7 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>
     private readonly int _authPermitLimit;
 
     public FakeEmailSender EmailSender { get; } = new();
+    public FakeWebPushSender WebPushSender { get; } = new();
     public MutableTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
 
     public ApiWebApplicationFactory(bool disableRateLimiting = true, int authPermitLimit = 20)
@@ -99,6 +117,9 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>
                 ["Security:Argon2Iterations"] = "1",
                 ["Security:Argon2DegreeOfParallelism"] = "1",
                 ["Security:TokenCleanupDisabled"] = "true",
+                ["Reminders:Disabled"] = "true",
+                ["WebPush:PublicKey"] = "TEST_PUBLIC_KEY",
+                ["WebPush:PrivateKey"] = "TEST_PRIVATE_KEY",
                 ["RateLimiting:Disabled"] = _disableRateLimiting ? "true" : "false",
                 ["RateLimiting:AuthPermitLimit"] = _authPermitLimit.ToString()
             });
@@ -118,6 +139,9 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<IEmailSender>();
             services.AddSingleton<IEmailSender>(EmailSender);
+
+            services.RemoveAll<IWebPushSender>();
+            services.AddSingleton<IWebPushSender>(WebPushSender);
 
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Clock);

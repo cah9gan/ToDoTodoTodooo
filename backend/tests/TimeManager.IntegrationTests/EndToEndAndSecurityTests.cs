@@ -747,4 +747,75 @@ public sealed class EndToEndAndSecurityTests
         Assert.True(updatedProfile.IsEmailConfirmed);
         Assert.Contains(factory.EmailSender.EmailChangedNotifications, n => n.OldEmail == "oldmail@test.com" && n.NewEmail == "newmail@test.com");
     }
+
+    [Fact]
+    public async Task Stage12_RemindersDispatchIdempotentlyAndCleanupExpiredPushSubscriptions()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        // 2026-12-20 08:45 UTC
+        factory.Clock.SetUtcNow(new DateTimeOffset(2026, 12, 20, 8, 45, 0, TimeSpan.Zero));
+        var anon = factory.CreateClient();
+        var auth = await RegisterUserAsync(anon, "remind@test.com", timeZoneId: "UTC");
+        var client = CreateAuthorizedClient(factory, auth.AccessToken);
+
+        // VAPID key & push subscriptions (one active, one expired)
+        var vapid = await client.GetFromJsonAsync<VapidPublicKeyResponse>("/api/push-subscriptions/public-key", JsonOptions);
+        Assert.True(vapid!.IsConfigured);
+
+        var activeSub = await (await client.PostAsJsonAsync("/api/push-subscriptions",
+            new CreatePushSubscriptionRequest("https://push.example/active", "p256dh-1", "auth-1"), JsonOptions))
+            .Content.ReadFromJsonAsync<PushSubscriptionResponse>(JsonOptions);
+        var expiredSub = await (await client.PostAsJsonAsync("/api/push-subscriptions",
+            new CreatePushSubscriptionRequest("https://push.example/expired", "p256dh-2", "auth-2"), JsonOptions))
+            .Content.ReadFromJsonAsync<PushSubscriptionResponse>(JsonOptions);
+        factory.WebPushSender.ExpiredEndpoints["https://push.example/expired"] = true;
+        Assert.NotNull(activeSub);
+        Assert.NotNull(expiredSub);
+
+        // Create timed task at 09:00–10:00 UTC with Email + WebPush reminders 15m before (due at 08:45 UTC)
+        var task = await (await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Standup", null, false, null,
+            new DateTimeOffset(2026, 12, 20, 9, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero),
+            TaskItemStatus.NotStarted, TaskPriority.High, null, null, null, null), JsonOptions))
+            .Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync(
+            $"/api/tasks/{task!.Id}/reminders",
+            new CreateReminderRequest(ReminderChannel.Email, OffsetMinutesBefore: 15), JsonOptions)).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync(
+            $"/api/tasks/{task.Id}/reminders",
+            new CreateReminderRequest(ReminderChannel.WebPush, OffsetMinutesBefore: 15), JsonOptions)).StatusCode);
+
+        // Create skipped recurring all-day task with default 09:00 reminder (must NOT fire)
+        var recurring = await (await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Skipped Habit", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Low, null, null,
+            new RecurrenceRuleRequest(RecurrenceFrequency.Daily, 1), null), JsonOptions))
+            .Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions);
+        await client.PostAsJsonAsync(
+            $"/api/tasks/{recurring!.Id}/reminders",
+            new CreateReminderRequest(ReminderChannel.Email), JsonOptions);
+        await client.PutAsJsonAsync(
+            $"/api/tasks/{recurring.Id}/occurrences/2026-12-20",
+            new UpsertOccurrenceOverrideRequest(IsSkipped: true), JsonOptions);
+
+        // Dispatch once -> 2 notifications (Email + WebPush for Standup)
+        using (var scope = factory.Services.CreateScope())
+        {
+            var dispatcher = scope.ServiceProvider.GetRequiredService<TimeManager.Services.Services.IReminderDispatcher>();
+            Assert.Equal(2, await dispatcher.DispatchDueRemindersAsync());
+            // Second run must be idempotent -> 0 notifications
+            Assert.Equal(0, await dispatcher.DispatchDueRemindersAsync());
+        }
+
+        Assert.Single(factory.EmailSender.ReminderEmails, e => e.Email == "remind@test.com" && e.Subject.Contains("Standup"));
+        Assert.Single(factory.WebPushSender.Sent, p => p.Endpoint == "https://push.example/active");
+
+        // Expired push subscription must be auto-removed
+        var remainingSubs = await client.GetFromJsonAsync<IReadOnlyList<PushSubscriptionResponse>>("/api/push-subscriptions", JsonOptions);
+        Assert.NotNull(remainingSubs);
+        Assert.Single(remainingSubs);
+        Assert.Equal("https://push.example/active", remainingSubs[0].Endpoint);
+    }
 }

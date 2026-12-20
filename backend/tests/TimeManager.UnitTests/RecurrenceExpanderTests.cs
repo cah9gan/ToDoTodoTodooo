@@ -215,4 +215,23 @@ public sealed class RecurrenceExpanderTests
         Assert.False(RecurrenceExpander.OccursOnDate(task, new DateOnly(2026, 12, 15), TimeZoneInfo.Utc));
         Assert.True(RecurrenceExpander.OccursOnDate(task, new DateOnly(2026, 12, 23), TimeZoneInfo.Utc));
     }
+
+    [Fact]
+    public void ReminderSchedule_ComputesDstSafeAllDayAndTimedUtcTimes()
+    {
+        Assert.True(DomainRules.TryResolveTimeZone("Europe/Berlin", out var berlin));
+
+        var allDayReminder = new TaskReminder { LocalTimeOfDay = null };
+        // Summer CEST (+02:00): 09:00 local == 07:00 UTC
+        var summerUtc = ReminderDispatcher.ComputeScheduledForUtc(allDayReminder, true, new DateOnly(2026, 7, 1), null, berlin);
+        Assert.Equal(new DateTimeOffset(2026, 7, 1, 7, 0, 0, TimeSpan.Zero), summerUtc);
+
+        // Winter CET (+01:00): 09:00 local == 08:00 UTC
+        var winterUtc = ReminderDispatcher.ComputeScheduledForUtc(allDayReminder, true, new DateOnly(2026, 12, 20), null, berlin);
+        Assert.Equal(new DateTimeOffset(2026, 12, 20, 8, 0, 0, TimeSpan.Zero), winterUtc);
+
+        var timedReminder = new TaskReminder { OffsetMinutesBefore = 30 };
+        var startUtc = new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
+        Assert.Equal(startUtc.AddMinutes(-30), ReminderDispatcher.ComputeScheduledForUtc(timedReminder, false, new DateOnly(2026, 12, 20), startUtc, berlin));
+    }
 }
