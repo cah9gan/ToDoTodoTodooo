@@ -1,51 +1,69 @@
-# TimeManager API (v1)
+# TimeManager (v1)
 
-REST API для тайм-менеджмента на **C# / .NET 10 (LTS)**, **Entity Framework Core**, **PostgreSQL** и **Swagger / OpenAPI**.
+Полноценное приложение для тайм-менеджмента: **REST API** на `.NET 10 / EF Core / PostgreSQL / Swagger` + современный **веб-интерфейс** на `React / TypeScript / Vite / Tailwind CSS` (светлая и тёмная темы, языки **RU / EN / FR**).
 
-Подробная спецификация: [SPEC.md](./SPEC.md) · План реализации: [PLAN.md](./PLAN.md) · Ход работы: [PROGRESS.md](./PROGRESS.md)
+Спецификация API: [SPEC.md](./SPEC.md) · План: [PLAN.md](./PLAN.md) · Журнал разработки: [PROGRESS.md](./PROGRESS.md)
 
-## Структура solution
-Один `TimeManager.sln` с чётко разделёнными проектами:
-- `src/TimeManager.Domain` — сущности, перечисления, доменные правила и исключения.
-- `src/TimeManager.Data` — `AppDbContext`, конфигурации EF Core, глобальные фильтры soft delete и миграции PostgreSQL.
-- `src/TimeManager.Services` — бизнес-сервисы (Auth, Profile, Categories, Tasks, Subtasks, RecurrenceExpander, ConflictDetector, Calendar), Argon2id, JWT/SHA-256 и dev `LoggingEmailSender`.
-- `src/TimeManager.Api` — контроллеры, Swagger/OpenAPI с Bearer `Authorize`, Rate Limiting и `ProblemDetails`.
-- `tests/TimeManager.UnitTests` — xUnit модульные тесты.
-- `tests/TimeManager.IntegrationTests` — интеграционные тесты на `WebApplicationFactory`.
+## Структура репозитория
+```text
+testProj/
+├── backend/                  # C# / .NET 10 solution
+│   ├── TimeManager.sln
+│   ├── Dockerfile
+│   ├── TimeManager.http
+│   ├── src/
+│   │   ├── TimeManager.Domain
+│   │   ├── TimeManager.Data
+│   │   ├── TimeManager.Services
+│   │   └── TimeManager.Api
+│   └── tests/
+│       ├── TimeManager.UnitTests
+│       └── TimeManager.IntegrationTests
+├── frontend/                 # React + TypeScript + Vite + Tailwind CSS
+│   ├── Dockerfile
+│   ├── nginx.conf
+│   └── src/
+└── docker-compose.yml        # PostgreSQL 17 + API + Frontend (Nginx)
+```
 
 ## Быстрый старт через Docker Compose
 ```powershell
-docker compose up --build
+docker compose up --build -d
 ```
-- API: `http://localhost:8080`
-- Swagger UI: `http://localhost:8080/swagger`
-- PostgreSQL: `localhost:5432` (db/user: `timemanager`)
+После запуска:
+- **Frontend (UI):** http://localhost:3000
+- **Backend API:** http://localhost:8080
+- **Swagger UI:** http://localhost:8080/swagger
+- **PostgreSQL:** `localhost:5432` (db/user: `timemanager`)
 
-## Локальный запуск (`dotnet run`)
-1. Поднимите PostgreSQL (например, только базу из compose):
-   ```powershell
-   docker compose up -d postgres
-   ```
-2. Убедитесь, что в `src/TimeManager.Api/appsettings.Development.json` заданы строка подключения и `Jwt:SigningKey` (минимум 32 байта).
-3. Запустите API (в `Development` миграции применяются автоматически при старте):
-   ```powershell
-   dotnet run --project src/TimeManager.Api
-   ```
-4. Откройте Swagger UI по адресу `/swagger` и нажмите **Authorize**, указав полученный JWT Access Token.
+## Локальная разработка
 
-## Миграции EF Core
+### Backend (`backend/`)
 ```powershell
-# Добавить новую миграцию
-dotnet ef migrations add <MigrationName> --project src/TimeManager.Data --startup-project src/TimeManager.Api
+# Поднять только PostgreSQL
+docker compose up -d postgres
 
-# Применить миграции вручную
-dotnet ef database update --project src/TimeManager.Data --startup-project src/TimeManager.Api
+# Запустить API (в Development миграции применяются автоматически)
+dotnet run --project backend/src/TimeManager.Api
+
+# Тесты и сборка
+dotnet build backend/TimeManager.sln
+dotnet test backend/TimeManager.sln
 ```
 
-## Запуск тестов
+#### Миграции EF Core
 ```powershell
-dotnet build TimeManager.sln
-dotnet test TimeManager.sln
+dotnet ef migrations add <MigrationName> --project backend/src/TimeManager.Data --startup-project backend/src/TimeManager.Api
+dotnet ef database update --project backend/src/TimeManager.Data --startup-project backend/src/TimeManager.Api
 ```
 
-> В `v1` письма подтверждения email и сброса пароля отправляются через `IEmailSender` с dev-реализацией `LoggingEmailSender`, которая пишет ссылку и токен в лог сервера. Для production замените реализацию `IEmailSender` на SMTP/провайдер писем и задайте надёжный `Jwt__SigningKey` через переменные окружения.
+### Frontend (`frontend/`)
+```powershell
+cd frontend
+npm install
+npm run dev      # http://localhost:5173 (проксирует /api на http://localhost:8080)
+npm test         # Vitest юнит-тесты
+npm run build    # Production-сборка (tsc + vite build)
+```
+
+> В `v1` письма подтверждения email и сброса пароля отправляются через `IEmailSender` с dev-реализацией `LoggingEmailSender`, которая пишет ссылку и токен в лог контейнера/консоли API.

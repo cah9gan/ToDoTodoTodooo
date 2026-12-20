@@ -4,13 +4,13 @@
 
 ## Этап 1. Каркас solution и инфраструктура
 - [x] Создать `.gitignore` и `.editorconfig` для .NET 10.
-- [x] Создать solution `TimeManager` и 6 проектов:
-  - `src/TimeManager.Domain` (class library)
-  - `src/TimeManager.Data` (class library, ссылки на `Domain`)
-  - `src/TimeManager.Services` (class library, ссылки на `Domain`, `Data`)
-  - `src/TimeManager.Api` (ASP.NET Core Web API, ссылки на `Services`, `Data`, `Domain`)
-  - `tests/TimeManager.UnitTests` (xUnit)
-  - `tests/TimeManager.IntegrationTests` (xUnit + `Microsoft.AspNetCore.Mvc.Testing`)
+- [x] Создать solution `backend/TimeManager.sln` и 6 проектов:
+  - `backend/src/TimeManager.Domain` (class library)
+  - `backend/src/TimeManager.Data` (class library, ссылки на `Domain`)
+  - `backend/src/TimeManager.Services` (class library, ссылки на `Domain`, `Data`)
+  - `backend/src/TimeManager.Api` (ASP.NET Core Web API, ссылки на `Services`, `Data`, `Domain`)
+  - `backend/tests/TimeManager.UnitTests` (xUnit)
+  - `backend/tests/TimeManager.IntegrationTests` (xUnit + `Microsoft.AspNetCore.Mvc.Testing`)
 - [x] Подключить необходимые NuGet-пакеты (EF Core, Npgsql, JwtBearer, Swashbuckle/OpenAPI, Argon2id библиотека `Konscious.Security.Cryptography.Argon2`, SQLite для тестов).
 - [x] Создать `docker-compose.yml` (PostgreSQL + опциональный сервис API) и `Dockerfile`.
 - [x] Проверить `dotnet build`.

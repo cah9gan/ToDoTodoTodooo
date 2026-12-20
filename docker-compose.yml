@@ -19,7 +19,7 @@ services:
 
   api:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     container_name: timemanager-api
     restart: unless-stopped
@@ -36,8 +36,22 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-CHANGE_ME_SUPER_SECRET_DEV_SIGNING_KEY_AT_LEAST_32_CHARS_LONG!}
       Jwt__AccessTokenMinutes: "15"
       Jwt__RefreshTokenDays: "30"
+      Cors__AllowedOrigins__0: http://localhost:3000
+      Cors__AllowedOrigins__1: http://localhost:5173
+      Cors__AllowedOrigins__2: http://127.0.0.1:5173
     ports:
       - "8080:8080"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: timemanager-frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3000:80"
 
 volumes:
   timemanager_pgdata:
