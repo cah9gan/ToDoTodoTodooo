@@ -11,6 +11,7 @@ import { CalendarPage } from './pages/CalendarPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { TodayPage } from './pages/TodayPage';
+import { TokenActionPage } from './pages/TokenActionPage';
 import { TrashPage } from './pages/TrashPage';
 
 function ProtectedApp() {
@@ -103,6 +104,9 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/auth" element={<AuthPage />} />
+        <Route path="/verify-email" element={<TokenActionPage mode="verify-email" />} />
+        <Route path="/reset-password" element={<TokenActionPage mode="reset-password" />} />
+        <Route path="/confirm-email-change" element={<TokenActionPage mode="confirm-email-change" />} />
         <Route path="/*" element={<ProtectedApp />} />
       </Routes>
     </BrowserRouter>

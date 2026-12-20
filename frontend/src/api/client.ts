@@ -167,6 +167,8 @@ export const api = {
       request<void>('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, newPassword }) }, { auth: false }),
     verifyEmail: (token: string) =>
       request<void>('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) }, { auth: false }),
+    confirmEmailChange: (token: string) =>
+      request<void>('/api/auth/confirm-email-change', { method: 'POST', body: JSON.stringify({ token }) }, { auth: false }),
     resendVerification: (email: string) =>
       request<void>('/api/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email }) }, { auth: false }),
   },

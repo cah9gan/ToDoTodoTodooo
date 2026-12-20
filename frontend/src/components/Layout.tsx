@@ -1,12 +1,17 @@
+import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
+  BarChart3,
   CalendarDays,
   CheckCircle2,
+  ListTodo,
   LogOut,
+  MoreHorizontal,
   Plus,
   Tags,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
@@ -21,14 +26,23 @@ export function Layout({ onNewTask }: LayoutProps) {
   const { t } = useI18n();
   const location = useLocation();
   const isFullWidth = location.pathname.startsWith('/calendar');
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  const navItems = [
+  const primaryNav = [
     { to: '/today', label: t.nav.today, icon: CheckCircle2 },
     { to: '/calendar', label: t.nav.calendar, icon: CalendarDays },
+    { to: '/tasks', label: t.nav.tasks, icon: ListTodo },
+    { to: '/stats', label: t.nav.stats, icon: BarChart3 },
+  ];
+
+  const secondaryNav = [
     { to: '/categories', label: t.nav.categories, icon: Tags },
     { to: '/trash', label: t.nav.trash, icon: Trash2 },
     { to: '/profile', label: t.nav.profile, icon: User },
   ];
+
+  const allNav = [...primaryNav, ...secondaryNav];
+  const isSecondaryActive = secondaryNav.some((item) => location.pathname.startsWith(item.to));
 
   return (
     <div className="flex h-full min-h-screen bg-[var(--bg)] text-[var(--fg)]">
@@ -53,7 +67,7 @@ export function Layout({ onNewTask }: LayoutProps) {
         </div>
 
         <nav className="flex-1 space-y-1 px-3">
-          {navItems.map(({ to, label, icon: Icon }) => (
+          {allNav.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -126,12 +140,67 @@ export function Layout({ onNewTask }: LayoutProps) {
           </div>
         </main>
 
-        {/* Mobile Bottom Tab Bar */}
+        {/* Mobile "More" Drawer */}
+        {moreOpen && (
+          <div
+            className="fixed inset-0 z-30 flex items-end bg-black/40 md:hidden"
+            onClick={() => setMoreOpen(false)}
+          >
+            <div
+              className="w-full rounded-t-3xl border-t border-[var(--border)] bg-[var(--surface)] p-4 pb-20 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between px-2">
+                <span className="text-sm font-semibold">{t.nav.more}</span>
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen(false)}
+                  className="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--surface-muted)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-1">
+                {secondaryNav.map(({ to, label, icon: Icon }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    onClick={() => setMoreOpen(false)}
+                    className={({ isActive }) =>
+                      `flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium ${
+                        isActive
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'text-[var(--fg)] hover:bg-[var(--surface-muted)]'
+                      }`
+                    }
+                  >
+                    <Icon className="h-4.5 w-4.5" />
+                    {label}
+                  </NavLink>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void logout();
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                >
+                  <LogOut className="h-4.5 w-4.5" />
+                  {t.nav.logout}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Bottom Tab Bar (4 primary + More) */}
         <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t border-[var(--border)] bg-[var(--surface)] md:hidden">
-          {navItems.map(({ to, label, icon: Icon }) => (
+          {primaryNav.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
+              onClick={() => setMoreOpen(false)}
               className={({ isActive }) =>
                 `flex flex-1 flex-col items-center gap-1 py-2.5 text-[10px] font-medium ${
                   isActive ? 'text-[var(--accent)]' : 'text-[var(--fg-muted)]'
@@ -142,6 +211,16 @@ export function Layout({ onNewTask }: LayoutProps) {
               <span className="truncate">{label}</span>
             </NavLink>
           ))}
+          <button
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            className={`flex flex-1 flex-col items-center gap-1 py-2.5 text-[10px] font-medium cursor-pointer ${
+              moreOpen || isSecondaryActive ? 'text-[var(--accent)]' : 'text-[var(--fg-muted)]'
+            }`}
+          >
+            <MoreHorizontal className="h-4.5 w-4.5" />
+            <span className="truncate">{t.nav.more}</span>
+          </button>
         </nav>
       </div>
     </div>
