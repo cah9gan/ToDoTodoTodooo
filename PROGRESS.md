@@ -27,6 +27,7 @@
 - [x] **Этап 17 (`86005da`):** страницы **`/tasks`** (фильтры `from`/`to`/`overdueOnly`, сортировка, пагинация, bulk-операции) и **`/stats`** (KPI + графики **Recharts** с light/dark темой).
 - [x] **Этап 18 (`2bd3326`):** `ProfilePage` (активные сессии, смена email, Web Push подписки, экспорт JSON/`.ics`, `webcal`-подписка), PWA `manifest.json` и Service Worker `sw.js`.
 - [x] **Этап 19 (тестирование и приёмка Frontend v2):** подключены **React Testing Library** + `jsdom` (**`10 / 10`** Vitest-тестов), добавлен **Playwright** конфиг и E2E-сценарий (`e2e/app.spec.ts`), пересобран контейнер `frontend` в Docker Compose (`UI=200`, `MANIFEST=200`, `SW=200`, `MAILPIT=200`, `HEALTH_READY=ready/ok`).
+- [ ] **Этап 20 (бэклог Frontend):** подсветка временного слота при наведении и `drag-to-select` выделение диапазона времени в `WeekTimelineView` с передачей `defaultStartTime` / `defaultEndTime` в `TaskModal`.
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)
