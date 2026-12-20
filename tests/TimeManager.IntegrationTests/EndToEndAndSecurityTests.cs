@@ -1,0 +1,429 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using TimeManager.Data;
+using TimeManager.Domain.Enums;
+using TimeManager.Services.Contracts;
+
+namespace TimeManager.IntegrationTests;
+
+public sealed class EndToEndAndSecurityTests
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private static HttpClient CreateAuthorizedClient(ApiWebApplicationFactory factory, string accessToken)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return client;
+    }
+
+    private static async Task<AuthResponse> RegisterUserAsync(
+        HttpClient client,
+        string email,
+        string password = "StrongPassword123!",
+        string displayName = "Test User",
+        string timeZoneId = "UTC")
+    {
+        var response = await client.PostAsJsonAsync(
+            "/api/auth/register",
+            new RegisterRequest(email, password, displayName, timeZoneId),
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var auth = await response.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.NotNull(auth);
+        return auth;
+    }
+
+    [Fact]
+    public async Task FullUserJourney_WorksEndToEnd()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anonClient = factory.CreateClient();
+
+        // 1. Register & inspect database hashing guarantees
+        const string rawPassword = "StrongPassword123!";
+        var auth = await RegisterUserAsync(anonClient, "Alice@Example.com", rawPassword, "Alice", "UTC");
+        Assert.Equal("alice@example.com", auth.User.Email);
+        Assert.False(auth.User.IsEmailConfirmed);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var dbUser = await db.Users.SingleAsync(u => u.Id == auth.User.Id);
+            Assert.StartsWith("$argon2id$", dbUser.PasswordHash);
+            Assert.NotEqual(rawPassword, dbUser.PasswordHash);
+            Assert.Equal("alice@example.com", dbUser.Email);
+
+            var dbRefresh = await db.RefreshTokens.SingleAsync(t => t.UserId == auth.User.Id);
+            Assert.Equal(64, dbRefresh.TokenHash.Length);
+            Assert.NotEqual(auth.RefreshToken, dbRefresh.TokenHash);
+        }
+
+        // 2. Email verification (single-use)
+        var verifyToken = factory.EmailSender.VerificationTokens["alice@example.com"];
+        var verifyResp = await anonClient.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequest(verifyToken), JsonOptions);
+        Assert.Equal(HttpStatusCode.NoContent, verifyResp.StatusCode);
+
+        var verifyReuseResp = await anonClient.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequest(verifyToken), JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, verifyReuseResp.StatusCode);
+
+        // 3. Refresh token rotation
+        var oldRefresh = auth.RefreshToken;
+        var refreshResp = await anonClient.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(oldRefresh), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, refreshResp.StatusCode);
+        var refreshed = await refreshResp.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.NotNull(refreshed);
+        Assert.NotEqual(oldRefresh, refreshed.RefreshToken);
+
+        var oldRefreshReuse = await anonClient.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(oldRefresh), JsonOptions);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldRefreshReuse.StatusCode);
+
+        // Re-login because reusing a revoked refresh token revokes all active sessions (security guarantee!)
+        var loginResp = await anonClient.PostAsJsonAsync("/api/auth/login", new LoginRequest("alice@example.com", rawPassword), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+        var session = (await loginResp.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions))!;
+        var client = CreateAuthorizedClient(factory, session.AccessToken);
+
+        // 4. Profile verified & update
+        var profile = await client.GetFromJsonAsync<UserProfileResponse>("/api/profile", JsonOptions);
+        Assert.NotNull(profile);
+        Assert.True(profile.IsEmailConfirmed);
+
+        var updateProfileResp = await client.PutAsJsonAsync("/api/profile", new UpdateProfileRequest("Alice Updated", "Europe/Berlin"), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, updateProfileResp.StatusCode);
+
+        // 5. Category CRUD
+        var catResp = await client.PostAsJsonAsync("/api/categories", new CreateCategoryRequest("Работа", "#3B82F6"), JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, catResp.StatusCode);
+        var category = (await catResp.Content.ReadFromJsonAsync<CategoryResponse>(JsonOptions))!;
+
+        var dupCatResp = await client.PostAsJsonAsync("/api/categories", new CreateCategoryRequest("работа", "#EF4444"), JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, dupCatResp.StatusCode);
+
+        // 6. Create tasks: overdue, completed past, all-day today, overlapping timed today, recurring daily
+        // Factory clock is 2026-12-20T12:00:00Z (2026-12-20 in Europe/Berlin)
+        var overdueResp = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Просроченная задача",
+            "Должна перенестись на сегодня",
+            true,
+            new DateOnly(2026, 12, 18),
+            null,
+            null,
+            TaskItemStatus.NotStarted,
+            TaskPriority.High,
+            category.Id,
+            "#10B981", // overrides category color
+            null,
+            [new CreateSubtaskRequest("Шаг 1"), new CreateSubtaskRequest("Шаг 2")]),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, overdueResp.StatusCode);
+        var overdueTask = (await overdueResp.Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions))!;
+        Assert.Equal("#10B981", overdueTask.EffectiveColorHex);
+        Assert.Equal(2, overdueTask.Subtasks.Count);
+
+        var completedPastResp = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Завершённая вчера",
+            null,
+            true,
+            new DateOnly(2026, 12, 19),
+            null,
+            null,
+            TaskItemStatus.Completed,
+            TaskPriority.Low,
+            category.Id,
+            null,
+            null,
+            null),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, completedPastResp.StatusCode);
+
+        var timed1 = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Встреча А",
+            null,
+            false,
+            null,
+            new DateTimeOffset(2026, 12, 20, 9, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 20, 11, 0, 0, TimeSpan.Zero),
+            TaskItemStatus.InProgress,
+            TaskPriority.High,
+            category.Id,
+            null,
+            null,
+            null),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, timed1.StatusCode);
+
+        var timed2 = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Встреча Б",
+            null,
+            false,
+            null,
+            new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero),
+            TaskItemStatus.NotStarted,
+            TaskPriority.Medium,
+            null,
+            null,
+            null,
+            null),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, timed2.StatusCode);
+
+        var recurringResp = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Ежедневная привычка",
+            null,
+            true,
+            new DateOnly(2026, 12, 18),
+            null,
+            null,
+            TaskItemStatus.NotStarted,
+            TaskPriority.Medium,
+            category.Id,
+            null,
+            new RecurrenceRuleRequest(RecurrenceFrequency.Daily, 1),
+            null),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, recurringResp.StatusCode);
+        var recurringTask = (await recurringResp.Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions))!;
+
+        // 7. Check Today endpoint (overdue carry-over + no completed past + conflict detection + no duplicate missed recurrences)
+        var today = await client.GetFromJsonAsync<TodayResponse>("/api/today", JsonOptions);
+        Assert.NotNull(today);
+        Assert.Equal(new DateOnly(2026, 12, 20), today.LocalDate);
+        Assert.Equal(4, today.TotalCount); // overdue, meeting A, meeting B, 1 recurring occurrence
+        Assert.Equal(1, today.OverdueCount);
+        Assert.Equal(2, today.ConflictCount);
+
+        var overdueItem = today.Items.Single(i => i.TaskId == overdueTask.Id);
+        Assert.True(overdueItem.IsOverdue);
+        Assert.Equal(new DateOnly(2026, 12, 18), overdueItem.OriginalDate);
+
+        // 8. Override status for a single recurring occurrence date
+        var occStatusResp = await client.PatchAsJsonAsync(
+            $"/api/tasks/{recurringTask.Id}/status",
+            new UpdateTaskStatusRequest(TaskItemStatus.Completed, new DateOnly(2026, 12, 20)),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, occStatusResp.StatusCode);
+
+        var calendar = await client.GetFromJsonAsync<CalendarRangeResponse>(
+            "/api/calendar?from=2026-12-20&to=2026-12-22", JsonOptions);
+        Assert.NotNull(calendar);
+        var rec20 = calendar.Items.Single(i => i.TaskId == recurringTask.Id && i.OccurrenceDate == new DateOnly(2026, 12, 20));
+        var rec21 = calendar.Items.Single(i => i.TaskId == recurringTask.Id && i.OccurrenceDate == new DateOnly(2026, 12, 21));
+        Assert.Equal(TaskItemStatus.Completed, rec20.Status);
+        Assert.Equal(TaskItemStatus.NotStarted, rec21.Status);
+
+        // 9. Subtask toggle
+        var firstSubtaskId = overdueTask.Subtasks[0].Id;
+        var toggleResp = await client.PatchAsync($"/api/tasks/{overdueTask.Id}/subtasks/{firstSubtaskId}/toggle", null);
+        Assert.Equal(HttpStatusCode.OK, toggleResp.StatusCode);
+        var toggledSub = await toggleResp.Content.ReadFromJsonAsync<SubtaskResponse>(JsonOptions);
+        Assert.True(toggledSub!.IsCompleted);
+
+        // 10. Soft delete & trash & restore
+        var deleteResp = await client.DeleteAsync($"/api/tasks/{overdueTask.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
+
+        var getDeletedResp = await client.GetAsync($"/api/tasks/{overdueTask.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, getDeletedResp.StatusCode);
+
+        var trash = await client.GetFromJsonAsync<IReadOnlyList<TaskItemResponse>>("/api/tasks/trash", JsonOptions);
+        Assert.Contains(trash!, t => t.Id == overdueTask.Id);
+
+        var restoreResp = await client.PostAsync($"/api/tasks/{overdueTask.Id}/restore", null);
+        Assert.Equal(HttpStatusCode.OK, restoreResp.StatusCode);
+
+        var restoreAgainResp = await client.PostAsync($"/api/tasks/{overdueTask.Id}/restore", null);
+        Assert.Equal(HttpStatusCode.Conflict, restoreAgainResp.StatusCode);
+
+        // 11. Forgot / Reset password revokes existing sessions
+        var forgotResp = await anonClient.PostAsJsonAsync("/api/auth/forgot-password", new ForgotPasswordRequest("alice@example.com"), JsonOptions);
+        Assert.Equal(HttpStatusCode.Accepted, forgotResp.StatusCode);
+
+        var resetToken = factory.EmailSender.PasswordResetTokens["alice@example.com"];
+        const string newPassword = "NewStrongPassword456!";
+        var resetResp = await anonClient.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest(resetToken, newPassword), JsonOptions);
+        Assert.Equal(HttpStatusCode.NoContent, resetResp.StatusCode);
+
+        var oldRefreshAfterReset = await anonClient.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(session.RefreshToken), JsonOptions);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldRefreshAfterReset.StatusCode);
+
+        var oldPwdLogin = await anonClient.PostAsJsonAsync("/api/auth/login", new LoginRequest("alice@example.com", rawPassword), JsonOptions);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldPwdLogin.StatusCode);
+
+        var newPwdLogin = await anonClient.PostAsJsonAsync("/api/auth/login", new LoginRequest("alice@example.com", newPassword), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, newPwdLogin.StatusCode);
+        var newSession = (await newPwdLogin.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions))!;
+
+        // 12. Logout & hard delete account
+        var logoutResp = await anonClient.PostAsJsonAsync("/api/auth/logout", new LogoutRequest(newSession.RefreshToken), JsonOptions);
+        Assert.Equal(HttpStatusCode.NoContent, logoutResp.StatusCode);
+
+        var authedNew = CreateAuthorizedClient(factory, newSession.AccessToken);
+        var delAccountResp = await authedNew.DeleteAsync("/api/profile");
+        Assert.Equal(HttpStatusCode.NoContent, delAccountResp.StatusCode);
+
+        var loginAfterDelete = await anonClient.PostAsJsonAsync("/api/auth/login", new LoginRequest("alice@example.com", newPassword), JsonOptions);
+        Assert.Equal(HttpStatusCode.Unauthorized, loginAfterDelete.StatusCode);
+    }
+
+    [Fact]
+    public async Task UserIsolation_CannotAccessModifyOrDeleteOtherUsersData()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anon = factory.CreateClient();
+
+        var alice = await RegisterUserAsync(anon, "alice@isolation.test");
+        var bob = await RegisterUserAsync(anon, "bob@isolation.test");
+
+        var aliceClient = CreateAuthorizedClient(factory, alice.AccessToken);
+        var bobClient = CreateAuthorizedClient(factory, bob.AccessToken);
+
+        var cat = await (await aliceClient.PostAsJsonAsync("/api/categories", new CreateCategoryRequest("Secret", "#111111"), JsonOptions))
+            .Content.ReadFromJsonAsync<CategoryResponse>(JsonOptions);
+
+        var task = await (await aliceClient.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Alice Private Task", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.High, cat!.Id, null, null,
+            [new CreateSubtaskRequest("Private subtask")]), JsonOptions))
+            .Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions);
+
+        // Bob cannot see or mutate Alice's category/task/subtask
+        Assert.Equal(HttpStatusCode.NotFound, (await bobClient.GetAsync($"/api/categories/{cat.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bobClient.DeleteAsync($"/api/categories/{cat.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bobClient.GetAsync($"/api/tasks/{task!.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bobClient.DeleteAsync($"/api/tasks/{task.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bobClient.PatchAsJsonAsync($"/api/tasks/{task.Id}/status", new UpdateTaskStatusRequest(TaskItemStatus.Completed), JsonOptions)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bobClient.PatchAsync($"/api/tasks/{task.Id}/subtasks/{task.Subtasks[0].Id}/toggle", null)).StatusCode);
+
+        // Bob cannot reference Alice's category when creating his own task
+        var crossCatResp = await bobClient.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Bob Task", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Low, cat.Id, null, null, null), JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, crossCatResp.StatusCode);
+
+        // Bob's lists are empty
+        var bobToday = await bobClient.GetFromJsonAsync<TodayResponse>("/api/today", JsonOptions);
+        Assert.Equal(0, bobToday!.TotalCount);
+    }
+
+    [Fact]
+    public async Task TimeZoneBoundary_DeterminesOverduePerUser()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        // 2026-12-20 18:00 UTC == 2026-12-20 in UTC, 2026-12-21 03:00 in Asia/Tokyo
+        factory.Clock.SetUtcNow(new DateTimeOffset(2026, 12, 20, 18, 0, 0, TimeSpan.Zero));
+
+        var anon = factory.CreateClient();
+        var utcUser = await RegisterUserAsync(anon, "utc@tz.test", timeZoneId: "UTC");
+        var tokyoUser = await RegisterUserAsync(anon, "tokyo@tz.test", timeZoneId: "Asia/Tokyo");
+
+        var utcClient = CreateAuthorizedClient(factory, utcUser.AccessToken);
+        var tokyoClient = CreateAuthorizedClient(factory, tokyoUser.AccessToken);
+
+        await utcClient.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Dec 20 task", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Medium, null, null, null, null), JsonOptions);
+
+        await tokyoClient.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Dec 20 task", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Medium, null, null, null, null), JsonOptions);
+
+        var utcToday = await utcClient.GetFromJsonAsync<TodayResponse>("/api/today", JsonOptions);
+        var tokyoToday = await tokyoClient.GetFromJsonAsync<TodayResponse>("/api/today", JsonOptions);
+
+        Assert.Equal(new DateOnly(2026, 12, 20), utcToday!.LocalDate);
+        Assert.Equal(0, utcToday.OverdueCount);
+
+        Assert.Equal(new DateOnly(2026, 12, 21), tokyoToday!.LocalDate);
+        Assert.Equal(1, tokyoToday.OverdueCount);
+        Assert.Equal(new DateOnly(2026, 12, 20), tokyoToday.Items[0].OriginalDate);
+    }
+
+    [Fact]
+    public async Task NegativeScenarios_ReturnProblemDetails()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anon = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/api/tasks")).StatusCode);
+
+        anon.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid.jwt.token");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/api/tasks")).StatusCode);
+        anon.DefaultRequestHeaders.Authorization = null;
+
+        var weakPwd = await anon.PostAsJsonAsync("/api/auth/register", new RegisterRequest("weak@test.com", "123", "Weak", "UTC"), JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, weakPwd.StatusCode);
+
+        var user = await RegisterUserAsync(anon, "neg@test.com");
+        var dupEmail = await anon.PostAsJsonAsync("/api/auth/register", new RegisterRequest("NEG@test.com", "StrongPassword123!", "Dup", "UTC"), JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, dupEmail.StatusCode);
+
+        var client = CreateAuthorizedClient(factory, user.AccessToken);
+
+        // End before start
+        var badInterval = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Bad", null, false, null,
+            new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 20, 11, 0, 0, TimeSpan.Zero),
+            TaskItemStatus.NotStarted, TaskPriority.Low, null, null, null, null), JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, badInterval.StatusCode);
+
+        // Calendar invalid range
+        var badRange = await client.GetAsync("/api/calendar?from=2026-12-25&to=2026-12-20");
+        Assert.Equal(HttpStatusCode.BadRequest, badRange.StatusCode);
+
+        // Double delete
+        var created = await (await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "ToDelete", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Low, null, null, null, null), JsonOptions))
+            .Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/tasks/{created!.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/tasks/{created.Id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Swagger_ReturnsValidOpenApiDocumentWithBearerAuth()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/swagger/v1/swagger.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var json = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.Equal("TimeManager API", root.GetProperty("info").GetProperty("title").GetString());
+        Assert.True(root.GetProperty("components").GetProperty("securitySchemes").TryGetProperty("Bearer", out _));
+        Assert.True(root.GetProperty("paths").TryGetProperty("/api/auth/login", out _));
+        Assert.True(root.GetProperty("paths").TryGetProperty("/api/tasks", out _));
+        Assert.True(root.GetProperty("paths").TryGetProperty("/api/today", out _));
+        Assert.True(root.GetProperty("paths").TryGetProperty("/api/calendar", out _));
+    }
+
+    [Fact]
+    public async Task RateLimiting_Enforces429OnAuthEndpoints()
+    {
+        using var factory = new ApiWebApplicationFactory(disableRateLimiting: false, authPermitLimit: 2);
+        var client = factory.CreateClient();
+
+        var r1 = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest("nobody@test.com", "WrongPass123!"), JsonOptions);
+        var r2 = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest("nobody@test.com", "WrongPass123!"), JsonOptions);
+        var r3 = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest("nobody@test.com", "WrongPass123!"), JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, r1.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, r2.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, r3.StatusCode);
+    }
+}

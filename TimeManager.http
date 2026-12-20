@@ -1,0 +1,121 @@
+@baseUrl = http://localhost:5000
+@accessToken = REPLACE_WITH_ACCESS_TOKEN
+@refreshToken = REPLACE_WITH_REFRESH_TOKEN
+@categoryId = REPLACE_WITH_CATEGORY_ID
+@taskId = REPLACE_WITH_TASK_ID
+
+### Health check
+GET {{baseUrl}}/health
+
+### 1. Register
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "password": "StrongPassword123!",
+  "displayName": "Alice",
+  "timeZoneId": "Europe/Berlin"
+}
+
+### 2. Login
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "password": "StrongPassword123!"
+}
+
+### 3. Refresh tokens
+POST {{baseUrl}}/api/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+### 4. Profile
+GET {{baseUrl}}/api/profile
+Authorization: Bearer {{accessToken}}
+
+### 5. Create category
+POST {{baseUrl}}/api/categories
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Работа",
+  "colorHex": "#3B82F6"
+}
+
+### 6. Create timed task with subtasks and recurrence
+POST {{baseUrl}}/api/tasks
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "title": "Утренний синк",
+  "description": "Короткая встреча команды",
+  "isAllDay": false,
+  "startAtUtc": "2026-12-21T08:00:00Z",
+  "endAtUtc": "2026-12-21T08:30:00Z",
+  "status": "NotStarted",
+  "priority": "High",
+  "categoryId": "{{categoryId}}",
+  "colorHex": null,
+  "recurrence": {
+    "frequency": "Weekdays",
+    "interval": 1
+  },
+  "subtasks": [
+    { "title": "Проверить план на день", "sortOrder": 0 },
+    { "title": "Отметить блокеры", "sortOrder": 1 }
+  ]
+}
+
+### 7. Today tab (with virtual overdue carry-over)
+GET {{baseUrl}}/api/today
+Authorization: Bearer {{accessToken}}
+
+### 8. Calendar range
+GET {{baseUrl}}/api/calendar?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{accessToken}}
+
+### 9. Change status for single recurring occurrence
+PATCH {{baseUrl}}/api/tasks/{{taskId}}/status
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "status": "Completed",
+  "occurrenceDate": "2026-12-21"
+}
+
+### 10. Soft delete task
+DELETE {{baseUrl}}/api/tasks/{{taskId}}
+Authorization: Bearer {{accessToken}}
+
+### 11. View trash
+GET {{baseUrl}}/api/tasks/trash
+Authorization: Bearer {{accessToken}}
+
+### 12. Restore task
+POST {{baseUrl}}/api/tasks/{{taskId}}/restore
+Authorization: Bearer {{accessToken}}
+
+### 13. Forgot password (token logged in dev console)
+POST {{baseUrl}}/api/auth/forgot-password
+Content-Type: application/json
+
+{
+  "email": "alice@example.com"
+}
+
+### 14. Logout
+POST {{baseUrl}}/api/auth/logout
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}

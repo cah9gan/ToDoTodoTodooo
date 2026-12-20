@@ -1,0 +1,175 @@
+using TimeManager.Domain.Entities;
+using TimeManager.Domain.Enums;
+using TimeManager.Domain.Validation;
+using TimeManager.Services.Services;
+
+namespace TimeManager.UnitTests;
+
+public sealed class RecurrenceExpanderTests
+{
+    [Fact]
+    public void NonRecurring_ReturnsOnlyWhenInsideRange()
+    {
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2026, 12, 20)
+        };
+
+        Assert.Single(RecurrenceExpander.Expand(task, new DateOnly(2026, 12, 19), new DateOnly(2026, 12, 21), TimeZoneInfo.Utc));
+        Assert.Empty(RecurrenceExpander.Expand(task, new DateOnly(2026, 12, 21), new DateOnly(2026, 12, 25), TimeZoneInfo.Utc));
+    }
+
+    [Fact]
+    public void Daily_RespectsIntervalAndEndDate()
+    {
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2026, 1, 1),
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Daily,
+                Interval = 2,
+                EndDate = new DateOnly(2026, 1, 6)
+            }
+        };
+
+        var result = RecurrenceExpander.Expand(task, new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 10), TimeZoneInfo.Utc);
+
+        Assert.Equal(
+            [new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 3), new DateOnly(2026, 1, 5)],
+            result.Select(r => r.LocalDate).ToArray());
+    }
+
+    [Fact]
+    public void Weekdays_SkipsSaturdayAndSunday()
+    {
+        // 2026-12-18 is Friday
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2026, 12, 18),
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Weekdays,
+                Interval = 1,
+                MaxOccurrences = 3
+            }
+        };
+
+        var result = RecurrenceExpander.Expand(task, new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 31), TimeZoneInfo.Utc);
+
+        Assert.Equal(
+            [new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 21), new DateOnly(2026, 12, 22)],
+            result.Select(r => r.LocalDate).ToArray());
+    }
+
+    [Fact]
+    public void Weekly_MultipleDaysAndIntervalTwo()
+    {
+        // 2026-12-14 is Monday
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2026, 12, 14),
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Weekly,
+                Interval = 2,
+                DaysOfWeekMask = DomainRules.DaysOfWeekToMask([DayOfWeek.Monday, DayOfWeek.Wednesday])
+            }
+        };
+
+        var result = RecurrenceExpander.Expand(task, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 31), TimeZoneInfo.Utc);
+
+        Assert.Equal(
+            [
+                new DateOnly(2026, 12, 14),
+                new DateOnly(2026, 12, 16),
+                new DateOnly(2026, 12, 28),
+                new DateOnly(2026, 12, 30)
+            ],
+            result.Select(r => r.LocalDate).ToArray());
+    }
+
+    [Fact]
+    public void Monthly_ClampsEndOfMonthDates()
+    {
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2024, 1, 31),
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Monthly,
+                Interval = 1,
+                MaxOccurrences = 4
+            }
+        };
+
+        var result = RecurrenceExpander.Expand(task, new DateOnly(2024, 1, 1), new DateOnly(2024, 6, 30), TimeZoneInfo.Utc);
+
+        Assert.Equal(
+            [
+                new DateOnly(2024, 1, 31),
+                new DateOnly(2024, 2, 29), // leap year
+                new DateOnly(2024, 3, 31),
+                new DateOnly(2024, 4, 30)
+            ],
+            result.Select(r => r.LocalDate).ToArray());
+    }
+
+    [Fact]
+    public void Yearly_ClampsLeapDay()
+    {
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2024, 2, 29),
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Yearly,
+                Interval = 1,
+                MaxOccurrences = 2
+            }
+        };
+
+        var result = RecurrenceExpander.Expand(task, new DateOnly(2024, 1, 1), new DateOnly(2026, 12, 31), TimeZoneInfo.Utc);
+
+        Assert.Equal(
+            [new DateOnly(2024, 2, 29), new DateOnly(2025, 2, 28)],
+            result.Select(r => r.LocalDate).ToArray());
+    }
+
+    [Fact]
+    public void TimedRecurring_PreservesLocalWallClockTimeAcrossDst()
+    {
+        Assert.True(DomainRules.TryResolveTimeZone("Europe/Berlin", out var berlin));
+
+        // 2026-03-28 is CET (+01:00); 2026-03-30 is CEST (+02:00)
+        var startUtc = new DateTimeOffset(2026, 3, 28, 8, 0, 0, TimeSpan.Zero); // 09:00 local
+        var task = new TaskItem
+        {
+            IsAllDay = false,
+            StartDate = new DateOnly(2026, 3, 28),
+            StartAtUtc = startUtc,
+            EndAtUtc = startUtc.AddHours(1),
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Daily,
+                Interval = 1
+            }
+        };
+
+        var result = RecurrenceExpander.Expand(task, new DateOnly(2026, 3, 28), new DateOnly(2026, 3, 30), berlin);
+        Assert.Equal(3, result.Count);
+
+        foreach (var occ in result)
+        {
+            var localStart = TimeZoneInfo.ConvertTime(occ.StartAtUtc!.Value, berlin);
+            Assert.Equal(new TimeOnly(9, 0), TimeOnly.FromDateTime(localStart.DateTime));
+            Assert.Equal(TimeSpan.FromHours(1), occ.EndAtUtc!.Value - occ.StartAtUtc.Value);
+        }
+    }
+}

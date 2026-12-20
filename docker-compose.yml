@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: timemanager-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: timemanager
+      POSTGRES_USER: timemanager
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-timemanager_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - timemanager_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U timemanager -d timemanager"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: timemanager-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=timemanager;Username=timemanager;Password=${POSTGRES_PASSWORD:-timemanager_dev_password}
+      Database__ApplyMigrationsOnStartup: "true"
+      Jwt__Issuer: TimeManager.Api
+      Jwt__Audience: TimeManager.Client
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-CHANGE_ME_SUPER_SECRET_DEV_SIGNING_KEY_AT_LEAST_32_CHARS_LONG!}
+      Jwt__AccessTokenMinutes: "15"
+      Jwt__RefreshTokenDays: "30"
+    ports:
+      - "8080:8080"
+
+volumes:
+  timemanager_pgdata:
