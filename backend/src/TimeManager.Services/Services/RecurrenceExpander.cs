@@ -121,11 +121,17 @@ public static class RecurrenceExpander
                 break;
 
             case RecurrenceFrequency.Weekdays:
+                var weekdayIndex = 0;
                 for (var date = startDate; date <= maxDate; date = date.AddDays(1))
                 {
                     if (date.DayOfWeek is >= DayOfWeek.Monday and <= DayOfWeek.Friday)
                     {
-                        yield return date;
+                        if (weekdayIndex % interval == 0)
+                        {
+                            yield return date;
+                        }
+
+                        weekdayIndex++;
                     }
                 }
 

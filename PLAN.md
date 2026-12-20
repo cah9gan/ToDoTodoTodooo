@@ -60,15 +60,15 @@
 Опирается на раздел 11 в [SPEC.md](./SPEC.md). Реализуется поэтапно после согласования.
 
 ## Этап 8. Стабилизация, исправление багов и инфраструктура (техдолг)
-- [ ] Сузить SQL-запросы в `CalendarService.LoadActiveTasksForCalendarAsync` (не загружать в память неактуальные разовые/завершённые задачи для `today` и `[from, to]`).
-- [ ] Подключить `UseForwardedHeaders` в `Program.cs` (с доверием к локальным/docker-сетям прокси), чтобы Rate Limiting работал по реальному IP клиента за Nginx.
-- [ ] В `ProfileService.UpdateProfileAsync` пересчитывать `StartDate` у существующих задач со временем (`!IsAllDay && StartAtUtc != null`) при смене `TimeZoneId`.
+- [x] Сузить SQL-запросы в `CalendarService.LoadActiveTasksForCalendarAsync` (не загружать в память неактуальные разовые/завершённые задачи для `today` и `[from, to]`).
+- [x] Подключить `UseForwardedHeaders` в `Program.cs` (с доверием к локальным/docker-сетям прокси), чтобы Rate Limiting работал по реальному IP клиента за Nginx.
+- [x] В `ProfileService.UpdateProfileAsync` пересчитывать `StartDate` у существующих задач со временем (`!IsAllDay && StartAtUtc != null`) при смене `TimeZoneId`.
 - [x] В `TaskService.UpdateStatusAsync` валидировать, что `occurrenceDate` входит в расписание `RecurrenceRule` (или является перенесённой датой существующего override).
-- [ ] В `RecurrenceExpander` поддержать `Interval` для частоты `Weekdays` (покрыть unit-тестами).
-- [ ] Разделить health-эндпоинты: `/health` (обратная совместимость, liveness), `/health/live` и `/health/ready` (проверка подключения к PostgreSQL).
-- [ ] Заменить плейсхолдер `Security:FrontendBaseUrl` в конфиге и переменных окружения `docker-compose.yml`.
-- [ ] Добавить фоновый `TokenCleanupHostedService` для периодического удаления истёкших/отозванных `RefreshToken` и истёкших/использованных `OneTimeToken`.
-- [ ] Добавить **Mailpit** в `docker-compose.yml` для локальной проверки писем.
+- [x] В `RecurrenceExpander` поддержать `Interval` для частоты `Weekdays` (покрыть unit-тестами).
+- [x] Разделить health-эндпоинты: `/health` (обратная совместимость, liveness), `/health/live` и `/health/ready` (проверка подключения к PostgreSQL).
+- [x] Заменить плейсхолдер `Security:FrontendBaseUrl` в конфиге и переменных окружения `docker-compose.yml`.
+- [x] Добавить фоновый `TokenCleanupHostedService` для периодического удаления истёкших/отозванных `RefreshToken` и истёкших/использованных `OneTimeToken`.
+- [x] Добавить **Mailpit** в `docker-compose.yml` для локальной проверки писем.
 
 ## Этап 9. Расширение модели данных и миграция v2 (`Domain` + `Data`)
 - [ ] Расширить `RefreshToken`: поля `UserAgent`, `IpAddress`, `LastUsedAtUtc`.

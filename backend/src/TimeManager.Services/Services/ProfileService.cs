@@ -43,7 +43,7 @@ public sealed class ProfileService : IProfileService
             throw new ValidationAppException("Display name must be between 1 and 120 characters.");
         }
 
-        if (!DomainRules.TryResolveTimeZone(request.TimeZoneId, out _))
+        if (!DomainRules.TryResolveTimeZone(request.TimeZoneId, out var newTimeZone))
         {
             throw new ValidationAppException($"Time zone '{request.TimeZoneId}' was not recognized.");
         }
@@ -51,9 +51,30 @@ public sealed class ProfileService : IProfileService
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
             ?? throw new NotFoundAppException("User profile was not found.");
 
+        var normalizedTzId = request.TimeZoneId.Trim();
+        var timeZoneChanged = !string.Equals(user.TimeZoneId, normalizedTzId, StringComparison.Ordinal);
+
         user.DisplayName = request.DisplayName.Trim();
-        user.TimeZoneId = request.TimeZoneId.Trim();
+        user.TimeZoneId = normalizedTzId;
         user.UpdatedAtUtc = _timeProvider.GetUtcNow();
+
+        // При смене часового пояса пересчитываем локальный StartDate у задач со временем (включая корзину).
+        if (timeZoneChanged)
+        {
+            var timedTasks = await _db.Tasks
+                .IgnoreQueryFilters()
+                .Where(t => t.UserId == userId && !t.IsAllDay && t.StartAtUtc != null)
+                .ToListAsync(cancellationToken);
+
+            foreach (var task in timedTasks)
+            {
+                var recalculatedDate = DomainRules.ToLocalDate(task.StartAtUtc!.Value, newTimeZone);
+                if (task.StartDate != recalculatedDate)
+                {
+                    task.StartDate = recalculatedDate;
+                }
+            }
+        }
 
         await _db.SaveChangesAsync(cancellationToken);
         return AuthService.MapProfile(user);

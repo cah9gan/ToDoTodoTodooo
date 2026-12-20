@@ -525,4 +525,74 @@ public sealed class EndToEndAndSecurityTests
         Assert.False(restoredMon.IsRescheduled);
         Assert.Equal(new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.Zero), restoredMon.StartAtUtc);
     }
+
+    [Fact]
+    public async Task HealthEndpoints_AndTimeZoneChangeRecalculatesTaskStartDate()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anon = factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync("/health")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync("/health/live")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync("/health/ready")).StatusCode);
+
+        // 2026-12-20 22:00 UTC == 2026-12-20 in UTC, 2026-12-21 07:00 in Asia/Tokyo
+        var auth = await RegisterUserAsync(anon, "tzchange@test.com", timeZoneId: "UTC");
+        var client = CreateAuthorizedClient(factory, auth.AccessToken);
+
+        var createResp = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Late UTC Meeting",
+            null,
+            false,
+            null,
+            new DateTimeOffset(2026, 12, 20, 22, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 20, 23, 0, 0, TimeSpan.Zero),
+            TaskItemStatus.NotStarted,
+            TaskPriority.Medium,
+            null,
+            null,
+            null,
+            null),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var task = (await createResp.Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions))!;
+        Assert.Equal(new DateOnly(2026, 12, 20), task.StartDate);
+
+        // Switch user timezone to Asia/Tokyo -> StartDate must shift to 2026-12-21
+        var profileResp = await client.PutAsJsonAsync("/api/profile", new UpdateProfileRequest("TZ User", "Asia/Tokyo"), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, profileResp.StatusCode);
+
+        var reloaded = await client.GetFromJsonAsync<TaskItemResponse>($"/api/tasks/{task.Id}", JsonOptions);
+        Assert.Equal(new DateOnly(2026, 12, 21), reloaded!.StartDate);
+
+        var calDec21 = await client.GetFromJsonAsync<CalendarRangeResponse>(
+            "/api/calendar?from=2026-12-21&to=2026-12-21", JsonOptions);
+        Assert.Contains(calDec21!.Items, i => i.TaskId == task.Id);
+    }
+
+    [Fact]
+    public async Task TokenCleanupService_RemovesOldExpiredAndRevokedTokensOnly()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anon = factory.CreateClient();
+        var session = await RegisterUserAsync(anon, "cleanup@test.com");
+
+        // Logout revokes the first refresh token; register another active session
+        await anon.PostAsJsonAsync("/api/auth/logout", new LogoutRequest(session.RefreshToken), JsonOptions);
+        factory.Clock.SetUtcNow(factory.Clock.GetUtcNow().AddDays(10));
+        var activeLogin = await (await anon.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequest("cleanup@test.com", "StrongPassword123!"),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.NotNull(activeLogin);
+
+        using var scope = factory.Services.CreateScope();
+        var cleanup = scope.ServiceProvider.GetRequiredService<TimeManager.Services.Services.ITokenCleanupService>();
+        var deleted = await cleanup.CleanupExpiredTokensAsync();
+        Assert.True(deleted >= 1);
+
+        // Active session token still works after cleanup
+        var refreshResp = await anon.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(activeLogin.RefreshToken), JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, refreshResp.StatusCode);
+    }
 }

@@ -3,7 +3,7 @@
 Последнее обновление: 2026-12-20
 
 ## Текущий статус
-- **Backend (`backend/`):** ✅ v1 готов + реализован **разовый перенос/пропуск повторяющихся задач** (`TaskOccurrenceOverride`, миграция `OccurrenceRescheduleAndSkip`, `PUT/DELETE /api/tasks/{id}/occurrences/{date}`, валидация `OccursOnDate`), **`25 / 25` тестов** (`18 / 18` unit, `7 / 7` integration). Остальные этапы v2 — по [PLAN.md](./PLAN.md#план-реализации-backend-v2).
+- **Backend (`backend/`):** ✅ v1 + разовый перенос/пропуск повторений + **Этап 8 (стабилизация и инфраструктура v2)** готовы, **`28 / 28` тестов** (`19 / 19` unit, `9 / 9` integration). Следующий шаг — **Этап 9** (модель данных и миграция `BackendV2`).
 - **Frontend (`frontend/`):** ✅ v1 готов + реализован **полноэкранный недельный календарь с 24-часовой временной шкалой** (`WeekTimelineView`) и **разовым drag-and-drop переносом повторяющихся задач** (шаг 15 мин, Toast + Undo, пропуск и сброс переопределения), **`6 / 6` Vitest-тестов**, чистый `npm run build`. Остальные этапы v2 — по [PLAN.md](./PLAN.md#план-реализации-frontend-v2).
 
 ## Журнал обновлений v2 (планирование и реализация)
@@ -13,7 +13,9 @@
 - [x] **Backend (`OccurrenceRescheduleAndSkip`):** расширена сущность `TaskOccurrenceOverride` (`Status?`, `IsSkipped`, `RescheduledStartDate`, `RescheduledStartAtUtc`, `RescheduledEndAtUtc`), сгенерирована EF Core миграция PostgreSQL, добавлены `RecurrenceExpander.OccursOnDate`, `PUT/DELETE /api/tasks/{id}/occurrences/{date}`, флаг `IsRescheduled` + `OriginalDate` в ответах календаря и «Сегодня», прогнаны unit/integration тесты (`25 / 25`).
 - [x] **Frontend (`WeekTimelineView`):** переделан недельный режим календаря на всю ширину/высоту экрана с 24-часовой временной шкалой, полосой «Весь день», линией текущего времени, автоскроллом, разнесением пересекающихся задач, кликом по пустому слоту (`defaultStartTime` в `TaskModal`), drag-and-drop по дням и времени (шаг 15 мин) — для повторяющихся задач переносится **только один экземпляр**, добавлены переводы **RU / EN / FR**, Toast с **Undo**, пропуск и сброс переопределения. Пройдены `npm test` (`6 / 6`) и `npm run build`.
 - [x] Пересобрать/перезапустить Docker Compose: применена миграция `20261220224602_OccurrenceRescheduleAndSkip` на живом **PostgreSQL 17**, все 3 контейнера (`postgres` healthy, `api` `:8080`, `frontend` `:3000`) запущены, `UI_STATUS=200`, `PROXY_HEALTH=ok`, эндпоинт `/api/tasks/{id}/occurrences/{date}` подтверждён в Swagger.
-- [ ] Визуально проверить новый недельный таймлайн на http://localhost:3000, зафиксировать изменения коммитом и перейти к **Этапу 8** (техдолг и инфраструктура).
+- [x] Создан коммит `e97c457` (спеки/планы v2 + полноэкранный недельный таймлайн + разовый перенос повторяющихся задач).
+- [x] **Этап 8 (стабилизация и инфраструктура v2):** SQL-фильтрация в `CalendarService`, `UseForwardedHeaders` в `Program.cs` (loopback + RFC1918 Docker-сети), пересчёт `StartDate` при смене `TimeZoneId`, поддержка `Interval` для `Weekdays`, `/health/live` и `/health/ready`, `ITokenCleanupService` + `TokenCleanupHostedService`, `Security:FrontendBaseUrl`, **Mailpit** (`:1025` SMTP / `:8025` Web UI) в `docker-compose.yml`. Тесты: **`28 / 28`** (`19` unit, `9` integration).
+- [ ] **Этап 9:** расширение модели данных v2 и миграция `BackendV2`.
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)

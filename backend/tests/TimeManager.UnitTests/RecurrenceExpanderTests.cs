@@ -66,6 +66,29 @@ public sealed class RecurrenceExpanderTests
     }
 
     [Fact]
+    public void Weekdays_RespectsIntervalTwo()
+    {
+        // 2026-12-18 is Friday -> Mon (21, skipped) -> Tue (22) -> Wed (23, skipped) -> Thu (24)
+        var task = new TaskItem
+        {
+            IsAllDay = true,
+            StartDate = new DateOnly(2026, 12, 18),
+            RecurrenceRule = new RecurrenceRule
+            {
+                Frequency = RecurrenceFrequency.Weekdays,
+                Interval = 2,
+                MaxOccurrences = 3
+            }
+        };
+
+        var result = RecurrenceExpander.Expand(task, new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 31), TimeZoneInfo.Utc);
+
+        Assert.Equal(
+            [new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 22), new DateOnly(2026, 12, 24)],
+            result.Select(r => r.LocalDate).ToArray());
+    }
+
+    [Fact]
     public void Weekly_MultipleDaysAndIntervalTwo()
     {
         // 2026-12-14 is Monday

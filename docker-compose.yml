@@ -39,8 +39,17 @@ services:
       Cors__AllowedOrigins__0: http://localhost:3000
       Cors__AllowedOrigins__1: http://localhost:5173
       Cors__AllowedOrigins__2: http://127.0.0.1:5173
+      Security__FrontendBaseUrl: ${FRONTEND_BASE_URL:-http://localhost:3000}
     ports:
       - "8080:8080"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: timemanager-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # Web UI
 
   frontend:
     build:

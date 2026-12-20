@@ -41,7 +41,13 @@ public sealed class CalendarService : ICalendarService
         var timeZone = DomainRules.TryResolveTimeZone(user.TimeZoneId, out var tz) ? tz : TimeZoneInfo.Utc;
         var todayLocal = DomainRules.ToLocalDate(_timeProvider.GetUtcNow(), timeZone);
 
-        var tasks = await LoadActiveTasksForCalendarAsync(userId, filter, cancellationToken);
+        var tasks = await LoadActiveTasksForCalendarAsync(
+            userId,
+            filter,
+            todayLocal: todayLocal,
+            rangeFrom: null,
+            rangeTo: null,
+            cancellationToken);
         var entries = new List<WorkingEntry>();
 
         foreach (var task in tasks)
@@ -105,7 +111,13 @@ public sealed class CalendarService : ICalendarService
             ?? throw new NotFoundAppException("User was not found.");
 
         var timeZone = DomainRules.TryResolveTimeZone(user.TimeZoneId, out var tz) ? tz : TimeZoneInfo.Utc;
-        var tasks = await LoadActiveTasksForCalendarAsync(userId, filter, cancellationToken);
+        var tasks = await LoadActiveTasksForCalendarAsync(
+            userId,
+            filter,
+            todayLocal: null,
+            rangeFrom: from,
+            rangeTo: to,
+            cancellationToken);
         var entries = new List<WorkingEntry>();
 
         foreach (var task in tasks)
@@ -142,6 +154,9 @@ public sealed class CalendarService : ICalendarService
     private async Task<List<TaskItem>> LoadActiveTasksForCalendarAsync(
         Guid userId,
         CalendarFilterQuery filter,
+        DateOnly? todayLocal,
+        DateOnly? rangeFrom,
+        DateOnly? rangeTo,
         CancellationToken cancellationToken)
     {
         var query = _db.Tasks
@@ -151,6 +166,26 @@ public sealed class CalendarService : ICalendarService
             .Include(t => t.OccurrenceOverrides)
             .Include(t => t.Subtasks.OrderBy(s => s.SortOrder))
             .Where(t => t.UserId == userId);
+
+        // Сужаем выборку на уровне SQL, чтобы не загружать в память неактуальные разовые задачи.
+        if (todayLocal.HasValue)
+        {
+            var today = todayLocal.Value;
+            query = query.Where(t =>
+                t.RecurrenceRule != null ||
+                t.StartDate == today ||
+                (t.StartDate < today &&
+                 t.Status != TaskItemStatus.Completed &&
+                 t.Status != TaskItemStatus.Cancelled));
+        }
+        else if (rangeFrom.HasValue && rangeTo.HasValue)
+        {
+            var from = rangeFrom.Value;
+            var to = rangeTo.Value;
+            query = query.Where(t =>
+                t.RecurrenceRule != null ||
+                (t.StartDate >= from && t.StartDate <= to));
+        }
 
         if (filter.Priority.HasValue)
         {

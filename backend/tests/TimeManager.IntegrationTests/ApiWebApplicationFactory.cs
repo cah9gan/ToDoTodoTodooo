@@ -77,6 +77,7 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>
                 ["Security:Argon2MemorySizeKb"] = "8192",
                 ["Security:Argon2Iterations"] = "1",
                 ["Security:Argon2DegreeOfParallelism"] = "1",
+                ["Security:TokenCleanupDisabled"] = "true",
                 ["RateLimiting:Disabled"] = _disableRateLimiting ? "true" : "false",
                 ["RateLimiting:AuthPermitLimit"] = _authPermitLimit.ToString()
             });

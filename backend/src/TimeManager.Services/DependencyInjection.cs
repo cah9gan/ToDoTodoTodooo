@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddScoped<ITaskService, TaskService>();
         services.AddScoped<ISubtaskService, SubtaskService>();
         services.AddScoped<ICalendarService, CalendarService>();
+        services.AddScoped<ITokenCleanupService, TokenCleanupService>();
 
         return services;
     }

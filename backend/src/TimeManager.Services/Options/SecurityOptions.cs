@@ -23,5 +23,7 @@ public sealed class SecurityOptions
     public int Argon2Iterations { get; set; } = 3;
     public int Argon2DegreeOfParallelism { get; set; } = 2;
 
-    public string FrontendBaseUrl { get; set; } = "https://app.timemanager.local";
+    public string FrontendBaseUrl { get; set; } = "http://localhost:3000";
+    public int TokenCleanupIntervalHours { get; set; } = 6;
+    public bool TokenCleanupDisabled { get; set; }
 }
