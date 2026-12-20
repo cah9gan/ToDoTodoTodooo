@@ -23,6 +23,12 @@ public sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refresh
         builder.Property(t => t.ReplacedByTokenHash)
             .HasMaxLength(64);
 
+        builder.Property(t => t.UserAgent)
+            .HasMaxLength(512);
+
+        builder.Property(t => t.IpAddress)
+            .HasMaxLength(64);
+
         builder.HasOne(t => t.User)
             .WithMany(u => u.RefreshTokens)
             .HasForeignKey(t => t.UserId)

@@ -165,6 +165,7 @@ public sealed class CalendarService : ICalendarService
             .Include(t => t.RecurrenceRule)
             .Include(t => t.OccurrenceOverrides)
             .Include(t => t.Subtasks.OrderBy(s => s.SortOrder))
+                .ThenInclude(s => s.OccurrenceOverrides)
             .Where(t => t.UserId == userId);
 
         // Сужаем выборку на уровне SQL, чтобы не загружать в память неактуальные разовые задачи.
@@ -295,10 +296,20 @@ public sealed class CalendarService : ICalendarService
             ? null
             : new TaskCategorySummary(task.Category.Id, task.Category.Name, task.Category.ColorHex);
 
+        var seriesDate = task.RecurrenceRule is not null
+            ? (originalDate ?? occurrenceDate)
+            : (DateOnly?)null;
+
         var subtasks = task.Subtasks
             .OrderBy(s => s.SortOrder)
             .ThenBy(s => s.CreatedAtUtc)
-            .Select(s => new SubtaskResponse(s.Id, s.Title, s.IsCompleted, s.SortOrder, s.CreatedAtUtc, s.UpdatedAtUtc))
+            .Select(s =>
+            {
+                var isCompleted = seriesDate.HasValue
+                    ? (s.OccurrenceOverrides.FirstOrDefault(o => o.OccurrenceDate == seriesDate.Value)?.IsCompleted ?? s.IsCompleted)
+                    : s.IsCompleted;
+                return new SubtaskResponse(s.Id, s.Title, isCompleted, s.SortOrder, s.CreatedAtUtc, s.UpdatedAtUtc);
+            })
             .ToList();
 
         return new WorkingEntry(

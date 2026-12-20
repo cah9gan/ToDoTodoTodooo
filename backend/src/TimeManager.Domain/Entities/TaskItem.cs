@@ -45,4 +45,5 @@ public class TaskItem
     public RecurrenceRule? RecurrenceRule { get; set; }
     public ICollection<SubtaskItem> Subtasks { get; set; } = new List<SubtaskItem>();
     public ICollection<TaskOccurrenceOverride> OccurrenceOverrides { get; set; } = new List<TaskOccurrenceOverride>();
+    public ICollection<TaskReminder> Reminders { get; set; } = new List<TaskReminder>();
 }

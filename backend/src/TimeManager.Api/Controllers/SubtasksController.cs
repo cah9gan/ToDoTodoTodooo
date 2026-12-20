@@ -43,13 +43,31 @@ public sealed class SubtasksController : ControllerBase
         return Ok(await _subtaskService.UpdateAsync(User.GetUserId(), taskId, subtaskId, request, cancellationToken));
     }
 
-    /// <summary>Переключить отметку выполнения подзадачи.</summary>
+    /// <summary>Переключить отметку выполнения подзадачи (для повторяющейся — можно передать occurrenceDate).</summary>
     [HttpPatch("{subtaskId:guid}/toggle")]
     [ProducesResponseType(typeof(SubtaskResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<SubtaskResponse>> Toggle(Guid taskId, Guid subtaskId, CancellationToken cancellationToken)
+    public async Task<ActionResult<SubtaskResponse>> Toggle(
+        Guid taskId,
+        Guid subtaskId,
+        [FromQuery] DateOnly? occurrenceDate = null,
+        CancellationToken cancellationToken = default)
     {
-        return Ok(await _subtaskService.ToggleAsync(User.GetUserId(), taskId, subtaskId, cancellationToken));
+        return Ok(await _subtaskService.ToggleAsync(User.GetUserId(), taskId, subtaskId, occurrenceDate, cancellationToken));
+    }
+
+    /// <summary>Массово обновить порядок сортировки подзадач.</summary>
+    [HttpPut("reorder")]
+    [ProducesResponseType(typeof(IReadOnlyList<SubtaskResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<SubtaskResponse>>> Reorder(
+        Guid taskId,
+        ReorderSubtasksRequest request,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await _subtaskService.ReorderAsync(User.GetUserId(), taskId, request, cancellationToken));
     }
 
     /// <summary>Удалить подзадачу.</summary>

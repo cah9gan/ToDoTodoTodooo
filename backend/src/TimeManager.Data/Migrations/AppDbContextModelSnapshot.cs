@@ -93,6 +93,48 @@ namespace TimeManager.Data.Migrations
                     b.ToTable("one_time_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("TimeManager.Domain.Entities.PushSubscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Auth")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.Property<DateTimeOffset?>("LastSuccessAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("P256dh")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("UserAgent")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Endpoint")
+                        .IsUnique();
+
+                    b.ToTable("push_subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("TimeManager.Domain.Entities.RecurrenceRule", b =>
                 {
                     b.Property<Guid>("Id")
@@ -139,6 +181,13 @@ namespace TimeManager.Data.Migrations
                     b.Property<DateTimeOffset>("ExpiresAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("IpAddress")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("LastUsedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ReplacedByTokenHash")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -151,6 +200,10 @@ namespace TimeManager.Data.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("UserAgent")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
@@ -162,6 +215,46 @@ namespace TimeManager.Data.Migrations
                     b.HasIndex("UserId", "ExpiresAtUtc");
 
                     b.ToTable("refresh_tokens", (string)null);
+                });
+
+            modelBuilder.Entity("TimeManager.Domain.Entities.ReminderDeliveryLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateOnly>("OccurrenceDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("ScheduledForUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("SentAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<Guid>("TaskReminderId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaskReminderId", "OccurrenceDate", "Channel")
+                        .IsUnique();
+
+                    b.ToTable("reminder_delivery_logs", (string)null);
                 });
 
             modelBuilder.Entity("TimeManager.Domain.Entities.SubtaskItem", b =>
@@ -195,6 +288,32 @@ namespace TimeManager.Data.Migrations
                     b.HasIndex("TaskItemId", "SortOrder");
 
                     b.ToTable("subtasks", (string)null);
+                });
+
+            modelBuilder.Entity("TimeManager.Domain.Entities.SubtaskOccurrenceOverride", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsCompleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateOnly>("OccurrenceDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("SubtaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubtaskItemId", "OccurrenceDate")
+                        .IsUnique();
+
+                    b.ToTable("subtask_occurrence_overrides", (string)null);
                 });
 
             modelBuilder.Entity("TimeManager.Domain.Entities.TaskItem", b =>
@@ -314,11 +433,56 @@ namespace TimeManager.Data.Migrations
                     b.ToTable("task_occurrence_overrides", (string)null);
                 });
 
+            modelBuilder.Entity("TimeManager.Domain.Entities.TaskReminder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<TimeOnly?>("LocalTimeOfDay")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<int?>("OffsetMinutesBefore")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TaskItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TaskItemId", "IsEnabled");
+
+                    b.ToTable("task_reminders", (string)null);
+                });
+
             modelBuilder.Entity("TimeManager.Domain.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CalendarFeedTokenCreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CalendarFeedTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -341,6 +505,10 @@ namespace TimeManager.Data.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)");
 
+                    b.Property<string>("PendingEmail")
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
                     b.Property<string>("TimeZoneId")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -352,6 +520,10 @@ namespace TimeManager.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CalendarFeedTokenHash")
+                        .IsUnique()
+                        .HasFilter("\"CalendarFeedTokenHash\" IS NOT NULL");
 
                     b.HasIndex("Email")
                         .IsUnique();
@@ -381,6 +553,17 @@ namespace TimeManager.Data.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("TimeManager.Domain.Entities.PushSubscription", b =>
+                {
+                    b.HasOne("TimeManager.Domain.Entities.User", "User")
+                        .WithMany("PushSubscriptions")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("TimeManager.Domain.Entities.RecurrenceRule", b =>
                 {
                     b.HasOne("TimeManager.Domain.Entities.TaskItem", "TaskItem")
@@ -403,6 +586,17 @@ namespace TimeManager.Data.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("TimeManager.Domain.Entities.ReminderDeliveryLog", b =>
+                {
+                    b.HasOne("TimeManager.Domain.Entities.TaskReminder", "TaskReminder")
+                        .WithMany("DeliveryLogs")
+                        .HasForeignKey("TaskReminderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TaskReminder");
+                });
+
             modelBuilder.Entity("TimeManager.Domain.Entities.SubtaskItem", b =>
                 {
                     b.HasOne("TimeManager.Domain.Entities.TaskItem", "TaskItem")
@@ -412,6 +606,17 @@ namespace TimeManager.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("TaskItem");
+                });
+
+            modelBuilder.Entity("TimeManager.Domain.Entities.SubtaskOccurrenceOverride", b =>
+                {
+                    b.HasOne("TimeManager.Domain.Entities.SubtaskItem", "SubtaskItem")
+                        .WithMany("OccurrenceOverrides")
+                        .HasForeignKey("SubtaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SubtaskItem");
                 });
 
             modelBuilder.Entity("TimeManager.Domain.Entities.TaskItem", b =>
@@ -443,9 +648,25 @@ namespace TimeManager.Data.Migrations
                     b.Navigation("TaskItem");
                 });
 
+            modelBuilder.Entity("TimeManager.Domain.Entities.TaskReminder", b =>
+                {
+                    b.HasOne("TimeManager.Domain.Entities.TaskItem", "TaskItem")
+                        .WithMany("Reminders")
+                        .HasForeignKey("TaskItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TaskItem");
+                });
+
             modelBuilder.Entity("TimeManager.Domain.Entities.Category", b =>
                 {
                     b.Navigation("Tasks");
+                });
+
+            modelBuilder.Entity("TimeManager.Domain.Entities.SubtaskItem", b =>
+                {
+                    b.Navigation("OccurrenceOverrides");
                 });
 
             modelBuilder.Entity("TimeManager.Domain.Entities.TaskItem", b =>
@@ -454,7 +675,14 @@ namespace TimeManager.Data.Migrations
 
                     b.Navigation("RecurrenceRule");
 
+                    b.Navigation("Reminders");
+
                     b.Navigation("Subtasks");
+                });
+
+            modelBuilder.Entity("TimeManager.Domain.Entities.TaskReminder", b =>
+                {
+                    b.Navigation("DeliveryLogs");
                 });
 
             modelBuilder.Entity("TimeManager.Domain.Entities.User", b =>
@@ -462,6 +690,8 @@ namespace TimeManager.Data.Migrations
                     b.Navigation("Categories");
 
                     b.Navigation("OneTimeTokens");
+
+                    b.Navigation("PushSubscriptions");
 
                     b.Navigation("RefreshTokens");
 

@@ -18,6 +18,10 @@ public class AppDbContext : DbContext
     public DbSet<SubtaskItem> Subtasks => Set<SubtaskItem>();
     public DbSet<RecurrenceRule> RecurrenceRules => Set<RecurrenceRule>();
     public DbSet<TaskOccurrenceOverride> TaskOccurrenceOverrides => Set<TaskOccurrenceOverride>();
+    public DbSet<SubtaskOccurrenceOverride> SubtaskOccurrenceOverrides => Set<SubtaskOccurrenceOverride>();
+    public DbSet<TaskReminder> TaskReminders => Set<TaskReminder>();
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
+    public DbSet<ReminderDeliveryLog> ReminderDeliveryLogs => Set<ReminderDeliveryLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

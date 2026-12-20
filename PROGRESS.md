@@ -3,7 +3,7 @@
 Последнее обновление: 2026-12-20
 
 ## Текущий статус
-- **Backend (`backend/`):** ✅ v1 + разовый перенос/пропуск повторений + **Этап 8 (стабилизация и инфраструктура v2)** готовы, **`28 / 28` тестов** (`19 / 19` unit, `9 / 9` integration). Следующий шаг — **Этап 9** (модель данных и миграция `BackendV2`).
+- **Backend (`backend/`):** ✅ v1 + разовый перенос/пропуск повторений + **Этапы 8, 9, 10 (v2)** готовы (миграция `BackendV2`, корзина, фильтры/сортировка, bulk, `reorder` и пер-датовые подзадачи), **`29 / 29` тестов** (`19 / 19` unit, `10 / 10` integration). Следующий шаг — **Этап 11** (MailKit SMTP, смена email, сессии и 15с grace window).
 - **Frontend (`frontend/`):** ✅ v1 готов + реализован **полноэкранный недельный календарь с 24-часовой временной шкалой** (`WeekTimelineView`) и **разовым drag-and-drop переносом повторяющихся задач** (шаг 15 мин, Toast + Undo, пропуск и сброс переопределения), **`6 / 6` Vitest-тестов**, чистый `npm run build`. Остальные этапы v2 — по [PLAN.md](./PLAN.md#план-реализации-frontend-v2).
 
 ## Журнал обновлений v2 (планирование и реализация)
@@ -15,7 +15,9 @@
 - [x] Пересобрать/перезапустить Docker Compose: применена миграция `20261220224602_OccurrenceRescheduleAndSkip` на живом **PostgreSQL 17**, все 3 контейнера (`postgres` healthy, `api` `:8080`, `frontend` `:3000`) запущены, `UI_STATUS=200`, `PROXY_HEALTH=ok`, эндпоинт `/api/tasks/{id}/occurrences/{date}` подтверждён в Swagger.
 - [x] Создан коммит `e97c457` (спеки/планы v2 + полноэкранный недельный таймлайн + разовый перенос повторяющихся задач).
 - [x] **Этап 8 (стабилизация и инфраструктура v2):** SQL-фильтрация в `CalendarService`, `UseForwardedHeaders` в `Program.cs` (loopback + RFC1918 Docker-сети), пересчёт `StartDate` при смене `TimeZoneId`, поддержка `Interval` для `Weekdays`, `/health/live` и `/health/ready`, `ITokenCleanupService` + `TokenCleanupHostedService`, `Security:FrontendBaseUrl`, **Mailpit** (`:1025` SMTP / `:8025` Web UI) в `docker-compose.yml`. Тесты: **`28 / 28`** (`19` unit, `9` integration).
-- [ ] **Этап 9:** расширение модели данных v2 и миграция `BackendV2`.
+- [x] **Этап 9 (модель данных v2):** расширены `RefreshToken` и `User`, добавлен `OneTimeTokenPurpose.EmailChange`, созданы сущности и EF-конфигурации `SubtaskOccurrenceOverride`, `TaskReminder`, `PushSubscription`, `ReminderDeliveryLog`, сгенерирована миграция `BackendV2`.
+- [x] **Этап 10 (задачи, корзина, подзадачи v2):** реализованы `DELETE /api/tasks/{id}/permanent`, `DELETE /api/tasks/trash`, фильтры `from`/`to`/`overdueOnly` и сортировка (с семантической сортировкой `priority` через SQL `CASE WHEN`), bulk-операции (`status`, `reschedule`, `delete`), `PUT /api/tasks/{taskId}/subtasks/reorder` и пер-датовые статусы подзадач для повторяющихся задач. Тесты: **`29 / 29`** (`19` unit, `10` integration).
+- [ ] **Этап 11:** MailKit SMTP, смена email, список/отзыв сессий и 15с grace window для `refresh`.
 
 ## Выполненные этапы — Backend (`backend/`)
 - [x] Каркас solution `backend/TimeManager.sln` и 6 проектов (`Domain`, `Data`, `Services`, `Api`, `UnitTests`, `IntegrationTests`)

@@ -71,20 +71,20 @@
 - [x] Добавить **Mailpit** в `docker-compose.yml` для локальной проверки писем.
 
 ## Этап 9. Расширение модели данных и миграция v2 (`Domain` + `Data`)
-- [ ] Расширить `RefreshToken`: поля `UserAgent`, `IpAddress`, `LastUsedAtUtc`.
-- [ ] Расширить `User`: `PendingEmail`, `CalendarFeedTokenHash`, `CalendarFeedTokenCreatedAtUtc`.
-- [ ] Добавить `OneTimeTokenPurpose.EmailChange`.
+- [x] Расширить `RefreshToken`: поля `UserAgent`, `IpAddress`, `LastUsedAtUtc`.
+- [x] Расширить `User`: `PendingEmail`, `CalendarFeedTokenHash`, `CalendarFeedTokenCreatedAtUtc`.
+- [x] Добавить `OneTimeTokenPurpose.EmailChange`.
 - [x] Расширить `TaskOccurrenceOverride`: nullable `Status`, `IsSkipped`, `RescheduledStartDate`, `RescheduledStartAtUtc`, `RescheduledEndAtUtc` + конфигурация и индексы.
-- [ ] Добавить сущности: `SubtaskOccurrenceOverride`, `TaskReminder`, `PushSubscription`, `ReminderDeliveryLog`.
-- [ ] Добавить EF-конфигурации, уникальные индексы, каскадное удаление и сгенерировать миграцию PostgreSQL `BackendV2` *(часть по `TaskOccurrenceOverride` вынесена в миграцию `OccurrenceRescheduleAndSkip`)*.
+- [x] Добавить сущности: `SubtaskOccurrenceOverride`, `TaskReminder`, `PushSubscription`, `ReminderDeliveryLog`.
+- [x] Добавить EF-конфигурации, уникальные индексы, каскадное удаление и сгенерировать миграцию PostgreSQL `BackendV2` *(часть по `TaskOccurrenceOverride` вынесена в миграцию `OccurrenceRescheduleAndSkip`)*.
 
 ## Этап 10. Задачи, корзина, подзадачи и повторения v2
-- [ ] Реализовать окончательное удаление (`DELETE /api/tasks/{id}/permanent`) и очистку корзины (`DELETE /api/tasks/trash`).
-- [ ] Расширить `GET /api/tasks`: фильтры `from`, `to`, `overdueOnly` и сортировка (`sortBy`, `sortDir`).
-- [ ] Реализовать массовые операции: `POST /api/tasks/bulk/status`, `POST /api/tasks/bulk/reschedule`, `POST /api/tasks/bulk/delete`.
+- [x] Реализовать окончательное удаление (`DELETE /api/tasks/{id}/permanent`) и очистку корзины (`DELETE /api/tasks/trash`).
+- [x] Расширить `GET /api/tasks`: фильтры `from`, `to`, `overdueOnly` и сортировка (`sortBy`, `sortDir`).
+- [x] Реализовать массовые операции: `POST /api/tasks/bulk/status`, `POST /api/tasks/bulk/reschedule`, `POST /api/tasks/bulk/delete`.
 - [x] Реализовать пропуск и перенос отдельного экземпляра повторяющейся задачи (`PUT /api/tasks/{id}/occurrences/{date}`, `DELETE /api/tasks/{id}/occurrences/{date}`) и учёт этих переопределений в `CalendarService` / `RecurrenceExpander` (с валидацией `OccursOnDate` и флагом `isRescheduled` + `originalDate`).
-- [ ] Реализовать `PUT /api/tasks/{taskId}/subtasks/reorder`.
-- [ ] Реализовать независимое переключение подзадач для конкретной даты повторяющейся задачи (`occurrenceDate` в `PATCH /api/tasks/{taskId}/subtasks/{subtaskId}/toggle` и `PUT`) с возвратом эффективных статусов в `/api/today` и `/api/calendar`.
+- [x] Реализовать `PUT /api/tasks/{taskId}/subtasks/reorder`.
+- [x] Реализовать независимое переключение подзадач для конкретной даты повторяющейся задачи (`occurrenceDate` в `PATCH /api/tasks/{taskId}/subtasks/{subtaskId}/toggle` и `PUT`) с возвратом эффективных статусов в `/api/today` и `/api/calendar`.
 
 ## Этап 11. Безопасность, сессии, смена email и SMTP
 - [ ] Реализовать `MailKitEmailSender` (SMTP) и выбор провайдера `Email:Provider` (`Logging` / `Smtp`). Добавить шаблон письма для смены email и уведомления на старый адрес.

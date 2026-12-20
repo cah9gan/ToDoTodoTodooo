@@ -18,6 +18,16 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.HasIndex(u => u.Email)
             .IsUnique();
 
+        builder.Property(u => u.PendingEmail)
+            .HasMaxLength(320);
+
+        builder.Property(u => u.CalendarFeedTokenHash)
+            .HasMaxLength(64);
+
+        builder.HasIndex(u => u.CalendarFeedTokenHash)
+            .IsUnique()
+            .HasFilter("\"CalendarFeedTokenHash\" IS NOT NULL");
+
         builder.Property(u => u.PasswordHash)
             .IsRequired()
             .HasMaxLength(512);

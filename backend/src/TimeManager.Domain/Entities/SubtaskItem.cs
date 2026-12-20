@@ -11,4 +11,5 @@ public class SubtaskItem
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 
     public TaskItem TaskItem { get; set; } = null!;
+    public ICollection<SubtaskOccurrenceOverride> OccurrenceOverrides { get; set; } = new List<SubtaskOccurrenceOverride>();
 }

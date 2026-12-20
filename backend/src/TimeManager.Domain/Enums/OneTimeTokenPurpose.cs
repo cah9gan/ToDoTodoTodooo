@@ -6,5 +6,6 @@ namespace TimeManager.Domain.Enums;
 public enum OneTimeTokenPurpose
 {
     EmailVerification = 0,
-    PasswordReset = 1
+    PasswordReset = 1,
+    EmailChange = 2
 }

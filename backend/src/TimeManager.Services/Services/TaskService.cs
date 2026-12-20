@@ -20,6 +20,11 @@ public interface ITaskService
     Task DeleteOccurrenceOverrideAsync(Guid userId, Guid taskId, DateOnly occurrenceDate, CancellationToken cancellationToken = default);
     Task DeleteAsync(Guid userId, Guid taskId, CancellationToken cancellationToken = default);
     Task<TaskItemResponse> RestoreAsync(Guid userId, Guid taskId, CancellationToken cancellationToken = default);
+    Task PermanentDeleteAsync(Guid userId, Guid taskId, CancellationToken cancellationToken = default);
+    Task<TrashPurgeResponse> PurgeTrashAsync(Guid userId, CancellationToken cancellationToken = default);
+    Task<BulkOperationResponse> BulkUpdateStatusAsync(Guid userId, BulkTaskStatusRequest request, CancellationToken cancellationToken = default);
+    Task<BulkOperationResponse> BulkRescheduleAsync(Guid userId, BulkTaskRescheduleRequest request, CancellationToken cancellationToken = default);
+    Task<BulkOperationResponse> BulkDeleteAsync(Guid userId, BulkTaskDeleteRequest request, CancellationToken cancellationToken = default);
 }
 
 public sealed class TaskService : ITaskService
@@ -71,11 +76,47 @@ public sealed class TaskService : ITaskService
                 (t.Description != null && t.Description.ToLower().Contains(term)));
         }
 
+        if (query.From.HasValue)
+        {
+            var from = query.From.Value;
+            dbQuery = dbQuery.Where(t => t.StartDate >= from);
+        }
+
+        if (query.To.HasValue)
+        {
+            var to = query.To.Value;
+            dbQuery = dbQuery.Where(t => t.StartDate <= to);
+        }
+
+        if (query.OverdueOnly == true)
+        {
+            var userTimeZone = await GetUserTimeZoneAsync(userId, cancellationToken);
+            var todayLocal = DomainRules.ToLocalDate(_timeProvider.GetUtcNow(), userTimeZone);
+            dbQuery = dbQuery.Where(t =>
+                t.RecurrenceRule == null &&
+                t.StartDate < todayLocal &&
+                t.Status != TaskItemStatus.Completed &&
+                t.Status != TaskItemStatus.Cancelled);
+        }
+
         var totalCount = await dbQuery.CountAsync(cancellationToken);
-        var items = await dbQuery
-            .OrderByDescending(t => t.StartDate)
-            .ThenBy(t => t.StartAtUtc)
-            .ThenByDescending(t => t.Priority)
+
+        var isAsc = string.Equals(query.SortDir, "asc", StringComparison.OrdinalIgnoreCase);
+        var sortBy = query.SortBy?.Trim().ToLowerInvariant();
+        IOrderedQueryable<TaskItem> ordered = sortBy switch
+        {
+            "createdat" => isAsc ? dbQuery.OrderBy(t => t.CreatedAtUtc) : dbQuery.OrderByDescending(t => t.CreatedAtUtc),
+            "updatedat" => isAsc ? dbQuery.OrderBy(t => t.UpdatedAtUtc) : dbQuery.OrderByDescending(t => t.UpdatedAtUtc),
+            "priority" => isAsc
+                ? dbQuery.OrderBy(t => t.Priority == TaskPriority.Low ? 0 : t.Priority == TaskPriority.Medium ? 1 : 2)
+                : dbQuery.OrderByDescending(t => t.Priority == TaskPriority.Low ? 0 : t.Priority == TaskPriority.Medium ? 1 : 2),
+            "title" => isAsc ? dbQuery.OrderBy(t => t.Title) : dbQuery.OrderByDescending(t => t.Title),
+            _ => isAsc
+                ? dbQuery.OrderBy(t => t.StartDate).ThenBy(t => t.StartAtUtc).ThenByDescending(t => t.Priority)
+                : dbQuery.OrderByDescending(t => t.StartDate).ThenBy(t => t.StartAtUtc).ThenByDescending(t => t.Priority)
+        };
+
+        var items = await ordered
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
@@ -463,6 +504,146 @@ public sealed class TaskService : ITaskService
 
         await _db.SaveChangesAsync(cancellationToken);
         return Map(task);
+    }
+
+    public async Task PermanentDeleteAsync(Guid userId, Guid taskId, CancellationToken cancellationToken = default)
+    {
+        var task = await _db.Tasks
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(t => t.Id == taskId && t.UserId == userId, cancellationToken)
+            ?? throw new NotFoundAppException("Task was not found.");
+
+        if (!task.IsDeleted)
+        {
+            throw new ConflictAppException("Only tasks in trash can be permanently deleted.");
+        }
+
+        _db.Tasks.Remove(task);
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<TrashPurgeResponse> PurgeTrashAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var deletedTasks = await _db.Tasks
+            .IgnoreQueryFilters()
+            .Where(t => t.UserId == userId && t.IsDeleted)
+            .ToListAsync(cancellationToken);
+
+        if (deletedTasks.Count == 0)
+        {
+            return new TrashPurgeResponse(0);
+        }
+
+        _db.Tasks.RemoveRange(deletedTasks);
+        await _db.SaveChangesAsync(cancellationToken);
+        return new TrashPurgeResponse(deletedTasks.Count);
+    }
+
+    public async Task<BulkOperationResponse> BulkUpdateStatusAsync(
+        Guid userId,
+        BulkTaskStatusRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = ValidateBulkIds(request.TaskIds);
+        if (!Enum.IsDefined(request.Status))
+        {
+            throw new ValidationAppException("Invalid task status.");
+        }
+
+        var tasks = await _db.Tasks
+            .Where(t => t.UserId == userId && ids.Contains(t.Id))
+            .ToListAsync(cancellationToken);
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        foreach (var task in tasks)
+        {
+            task.Status = request.Status;
+            task.UpdatedAtUtc = nowUtc;
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return new BulkOperationResponse(tasks.Count);
+    }
+
+    public async Task<BulkOperationResponse> BulkRescheduleAsync(
+        Guid userId,
+        BulkTaskRescheduleRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = ValidateBulkIds(request.TaskIds);
+        if (request.NewStartDate.HasValue == request.DayOffset.HasValue)
+        {
+            throw new ValidationAppException("Specify exactly one of 'newStartDate' or 'dayOffset'.");
+        }
+
+        var userTimeZone = await GetUserTimeZoneAsync(userId, cancellationToken);
+        var tasks = await _db.Tasks
+            .Where(t => t.UserId == userId && ids.Contains(t.Id))
+            .ToListAsync(cancellationToken);
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        foreach (var task in tasks)
+        {
+            var targetDate = request.NewStartDate ?? task.StartDate.AddDays(request.DayOffset!.Value);
+            if (task.IsAllDay || !task.StartAtUtc.HasValue || !task.EndAtUtc.HasValue)
+            {
+                task.StartDate = targetDate;
+            }
+            else
+            {
+                var localStart = TimeZoneInfo.ConvertTime(task.StartAtUtc.Value, userTimeZone);
+                var localTime = TimeOnly.FromDateTime(localStart.DateTime);
+                var duration = task.EndAtUtc.Value - task.StartAtUtc.Value;
+
+                var newLocal = targetDate.ToDateTime(localTime, DateTimeKind.Unspecified);
+                var newStartUtc = DomainRules.ConvertUnspecifiedLocalToUtc(newLocal, userTimeZone);
+                task.StartDate = targetDate;
+                task.StartAtUtc = newStartUtc;
+                task.EndAtUtc = newStartUtc.Add(duration);
+            }
+
+            task.UpdatedAtUtc = nowUtc;
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return new BulkOperationResponse(tasks.Count);
+    }
+
+    public async Task<BulkOperationResponse> BulkDeleteAsync(
+        Guid userId,
+        BulkTaskDeleteRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = ValidateBulkIds(request.TaskIds);
+        var tasks = await _db.Tasks
+            .Where(t => t.UserId == userId && ids.Contains(t.Id))
+            .ToListAsync(cancellationToken);
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        foreach (var task in tasks)
+        {
+            task.IsDeleted = true;
+            task.DeletedAtUtc = nowUtc;
+            task.UpdatedAtUtc = nowUtc;
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return new BulkOperationResponse(tasks.Count);
+    }
+
+    private static HashSet<Guid> ValidateBulkIds(IReadOnlyList<Guid>? taskIds)
+    {
+        if (taskIds is null || taskIds.Count == 0)
+        {
+            throw new ValidationAppException("At least one taskId is required.");
+        }
+
+        if (taskIds.Count > 200)
+        {
+            throw new ValidationAppException("Cannot process more than 200 tasks in a single bulk request.");
+        }
+
+        return taskIds.ToHashSet();
     }
 
     internal static TaskItemResponse Map(TaskItem task)

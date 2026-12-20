@@ -18,7 +18,11 @@ public sealed record RecurrenceRuleResponse(
 
 public sealed record CreateSubtaskRequest(string Title, int? SortOrder = null);
 
-public sealed record UpdateSubtaskRequest(string Title, bool IsCompleted, int SortOrder);
+public sealed record UpdateSubtaskRequest(string Title, bool IsCompleted, int SortOrder, DateOnly? OccurrenceDate = null);
+
+public sealed record SubtaskSortOrderItem(Guid SubtaskId, int SortOrder);
+
+public sealed record ReorderSubtasksRequest(IReadOnlyList<SubtaskSortOrderItem> Items);
 
 public sealed record SubtaskResponse(
     Guid Id,
@@ -83,7 +87,28 @@ public sealed record TaskFilterQuery(
     Guid? CategoryId = null,
     string? Search = null,
     int Page = 1,
-    int PageSize = 20);
+    int PageSize = 20,
+    DateOnly? From = null,
+    DateOnly? To = null,
+    bool? OverdueOnly = null,
+    string? SortBy = null,
+    string? SortDir = null);
+
+public sealed record BulkTaskStatusRequest(
+    IReadOnlyList<Guid> TaskIds,
+    TaskItemStatus Status);
+
+public sealed record BulkTaskRescheduleRequest(
+    IReadOnlyList<Guid> TaskIds,
+    DateOnly? NewStartDate = null,
+    int? DayOffset = null);
+
+public sealed record BulkTaskDeleteRequest(
+    IReadOnlyList<Guid> TaskIds);
+
+public sealed record BulkOperationResponse(int AffectedCount);
+
+public sealed record TrashPurgeResponse(int DeletedCount);
 
 public sealed record PagedResult<T>(
     IReadOnlyList<T> Items,

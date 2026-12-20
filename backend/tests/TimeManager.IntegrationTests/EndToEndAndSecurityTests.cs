@@ -595,4 +595,92 @@ public sealed class EndToEndAndSecurityTests
         var refreshResp = await anon.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(activeLogin.RefreshToken), JsonOptions);
         Assert.Equal(HttpStatusCode.OK, refreshResp.StatusCode);
     }
+
+    [Fact]
+    public async Task Stage10_TrashPurgeFiltersBulkReorderAndPerDateSubtasks()
+    {
+        using var factory = new ApiWebApplicationFactory();
+        var anon = factory.CreateClient();
+        var auth = await RegisterUserAsync(anon, "stage10@test.com", timeZoneId: "UTC");
+        var client = CreateAuthorizedClient(factory, auth.AccessToken);
+
+        // Create tasks across dates and priorities
+        var overdueTask = await (await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Old overdue", null, true, new DateOnly(2026, 12, 18), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Low, null, null, null, null), JsonOptions))
+            .Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions);
+
+        var t1 = await (await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Alpha", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.High, null, null, null,
+            [new CreateSubtaskRequest("Step A", 0), new CreateSubtaskRequest("Step B", 1)]), JsonOptions))
+            .Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions);
+
+        var recurring = await (await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest(
+            "Daily Check", null, true, new DateOnly(2026, 12, 20), null, null,
+            TaskItemStatus.NotStarted, TaskPriority.Medium, null, null,
+            new RecurrenceRuleRequest(RecurrenceFrequency.Daily, 1),
+            [new CreateSubtaskRequest("Brush teeth", 0)]), JsonOptions))
+            .Content.ReadFromJsonAsync<TaskItemResponse>(JsonOptions);
+
+        // 1. Filters: overdueOnly + date range + sort
+        var overduePage = await client.GetFromJsonAsync<PagedResult<TaskItemResponse>>("/api/tasks?overdueOnly=true", JsonOptions);
+        Assert.Single(overduePage!.Items);
+        Assert.Equal(overdueTask!.Id, overduePage.Items[0].Id);
+
+        var rangePage = await client.GetFromJsonAsync<PagedResult<TaskItemResponse>>(
+            "/api/tasks?from=2026-12-20&to=2026-12-20&sortBy=priority&sortDir=desc", JsonOptions);
+        Assert.Equal(2, rangePage!.TotalCount);
+        Assert.Equal(t1!.Id, rangePage.Items[0].Id); // High priority first
+
+        // 2. Subtask reorder
+        var reorderResp = await client.PutAsJsonAsync(
+            $"/api/tasks/{t1.Id}/subtasks/reorder",
+            new ReorderSubtasksRequest([
+                new SubtaskSortOrderItem(t1.Subtasks[1].Id, 0),
+                new SubtaskSortOrderItem(t1.Subtasks[0].Id, 1)
+            ]),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, reorderResp.StatusCode);
+        var reordered = (await reorderResp.Content.ReadFromJsonAsync<IReadOnlyList<SubtaskResponse>>(JsonOptions))!;
+        Assert.Equal("Step B", reordered[0].Title);
+        Assert.Equal("Step A", reordered[1].Title);
+
+        // 3. Per-date recurring subtask toggle
+        var subId = recurring!.Subtasks[0].Id;
+        var toggleDec20 = await client.PatchAsync($"/api/tasks/{recurring.Id}/subtasks/{subId}/toggle?occurrenceDate=2026-12-20", null);
+        Assert.Equal(HttpStatusCode.OK, toggleDec20.StatusCode);
+        Assert.True((await toggleDec20.Content.ReadFromJsonAsync<SubtaskResponse>(JsonOptions))!.IsCompleted);
+
+        var cal = await client.GetFromJsonAsync<CalendarRangeResponse>("/api/calendar?from=2026-12-20&to=2026-12-21", JsonOptions);
+        var occ20 = cal!.Items.Single(i => i.TaskId == recurring.Id && i.OccurrenceDate == new DateOnly(2026, 12, 20));
+        var occ21 = cal.Items.Single(i => i.TaskId == recurring.Id && i.OccurrenceDate == new DateOnly(2026, 12, 21));
+        Assert.True(occ20.Subtasks[0].IsCompleted);
+        Assert.False(occ21.Subtasks[0].IsCompleted);
+
+        // 4. Bulk status + reschedule + delete
+        var bulkStatus = await client.PostAsJsonAsync("/api/tasks/bulk/status",
+            new BulkTaskStatusRequest([overdueTask.Id, t1.Id], TaskItemStatus.InProgress), JsonOptions);
+        Assert.Equal(2, (await bulkStatus.Content.ReadFromJsonAsync<BulkOperationResponse>(JsonOptions))!.AffectedCount);
+
+        var bulkMove = await client.PostAsJsonAsync("/api/tasks/bulk/reschedule",
+            new BulkTaskRescheduleRequest([t1.Id], DayOffset: 3), JsonOptions);
+        Assert.Equal(1, (await bulkMove.Content.ReadFromJsonAsync<BulkOperationResponse>(JsonOptions))!.AffectedCount);
+        Assert.Equal(new DateOnly(2026, 12, 23), (await client.GetFromJsonAsync<TaskItemResponse>($"/api/tasks/{t1.Id}", JsonOptions))!.StartDate);
+
+        // Permanent delete fails for active task (409 Conflict)
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"/api/tasks/{t1.Id}/permanent")).StatusCode);
+
+        // Bulk soft delete -> permanent delete one -> purge remaining trash
+        var bulkDel = await client.PostAsJsonAsync("/api/tasks/bulk/delete",
+            new BulkTaskDeleteRequest([overdueTask.Id, t1.Id]), JsonOptions);
+        Assert.Equal(2, (await bulkDel.Content.ReadFromJsonAsync<BulkOperationResponse>(JsonOptions))!.AffectedCount);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/tasks/{t1.Id}/permanent")).StatusCode);
+        var purge = await (await client.DeleteAsync("/api/tasks/trash")).Content.ReadFromJsonAsync<TrashPurgeResponse>(JsonOptions);
+        Assert.Equal(1, purge!.DeletedCount);
+
+        var emptyTrash = await client.GetFromJsonAsync<IReadOnlyList<TaskItemResponse>>("/api/tasks/trash", JsonOptions);
+        Assert.Empty(emptyTrash!);
+    }
 }
